@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1 — 2026-11-28
+
+- IP addresses no longer wrap onto two lines.
+- Long auto-generated machine IDs are shortened with "..." in the bans and
+  alerts tables; the full name shows on hover.
+
 ## 1.0 — 2026-11-28
 
 - First version: read-only admin status page for CrowdSec. Shows service

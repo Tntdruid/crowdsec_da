@@ -80,6 +80,11 @@ check(strpos($html, $t['state_failed']) !== false, 'shows a failed service');
 check(strpos($html, 'crowdsecurity/exim-spam') !== false && substr_count($html, '>' . $t['simulated'] . '<') === 2, 'marks simulated decisions and alerts');
 check(preg_match('#' . preg_quote($t['summary_bans'], '#') . '</p><p class="cs-card__value">1<#', $html) === 1, 'simulated bans are not counted as active');
 check(strpos($html, 'v1.6.8-rpm') !== false, 'shows the CrowdSec version');
+// Regression (1.1): IPs wrapped mid-address and long machine IDs widened the tables.
+check(preg_match_all('#<td class="cs-ip"><code>#', $html) === 3 + 2 + 2 + 2, 'every IP cell is marked no-wrap');
+check(strpos($html, '<td><code>') === false, 'no IP cell left without the no-wrap class');
+$long_id = '14c0c77393a4468d928828ce5f46bf3dOplwYWmqNxOzv4Am';
+check(strpos($html, '<span class="cs-trunc" title="' . $long_id . '">' . $long_id . '</span>') !== false, 'long machine IDs are truncated with the full name as tooltip');
 
 // --- agent host --------------------------------------------------------------
 $GLOBALS['fake'] = lapi_fake();

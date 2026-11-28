@@ -29,6 +29,11 @@ $seen = static function (?int $ts) use ($t, $e, $now): string {
     $title = $ts === null ? '' : ' title="' . $e(date('Y-m-d H:i:s', $ts)) . '"';
     return '<span' . $title . '>' . $e(crowdsec_ago($ts, $t, $now)) . '</span>';
 };
+// Auto-generated machine IDs are ~50 characters: cut them short in the
+// wide tables and keep the full name in the tooltip.
+$machine_name = static function (string $name) use ($e): string {
+    return '<span class="cs-trunc" title="' . $e($name) . '">' . $e($name) . '</span>';
+};
 $load_error = static function (array $result) use ($t, $e): string {
     return '<p class="cs-error">' . $e($t['error_load']) . ' <code>' . $e($result['error']) . '</code></p>';
 };
@@ -61,6 +66,8 @@ $load_error = static function (array $result) use ($t, $e): string {
   .cs-table tr:last-child td { border-bottom: 0; }
   .cs-table .cs-num { text-align: right; font-variant-numeric: tabular-nums; }
   .cs-table code, .cs-error code, .cs-intro code { color: #34495a; font-size: 12px; overflow-wrap: anywhere; }
+  .cs-table td.cs-ip code { white-space: nowrap; overflow-wrap: normal; }
+  .cs-trunc { display: inline-block; max-width: 14em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
   .cs-muted { color: var(--cs-muted); }
   .cs-badge { display: inline-flex; align-items: center; gap: 6px; padding: 2px 7px; border: 1px solid; border-radius: 3px; font-size: 12px; font-weight: 600; white-space: nowrap; }
   .cs-dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
@@ -150,7 +157,7 @@ $load_error = static function (array $result) use ($t, $e): string {
         <?php foreach ($machine_rows as $m): $fresh = crowdsec_freshness($m['seen'], $now); ?>
           <tr>
             <td><?= $e($m['name']) ?></td>
-            <td><code><?= $e($m['ip']) ?></code></td>
+            <td class="cs-ip"><code><?= $e($m['ip']) ?></code></td>
             <td><?= $m['validated'] ? $badge($fresh, $t['fresh_' . $fresh]) : $badge('warn', $t['not_validated']) ?></td>
             <td><?= $seen($m['seen']) ?></td>
             <td class="cs-muted"><?= $e($m['version']) ?></td>
@@ -174,7 +181,7 @@ $load_error = static function (array $result) use ($t, $e): string {
         <?php foreach ($bouncer_rows as $b): $fresh = crowdsec_freshness($b['seen'], $now); ?>
           <tr>
             <td><?= $e($b['name']) ?></td>
-            <td><code><?= $e($b['ip']) ?></code></td>
+            <td class="cs-ip"><code><?= $e($b['ip']) ?></code></td>
             <td><?= $b['revoked'] ? $badge('down', $t['revoked']) : $badge($fresh, $t['fresh_' . $fresh]) ?></td>
             <td><?= $seen($b['seen']) ?></td>
             <td class="cs-muted"><?= $e($b['type']) ?></td>
@@ -202,10 +209,10 @@ $load_error = static function (array $result) use ($t, $e): string {
         <tbody>
         <?php foreach ($decision_rows as $d): ?>
           <tr>
-            <td><code><?= $e($d['value']) ?></code><?php if ($d['type'] !== 'ban'): ?><span class="cs-tag"><?= $e($d['type']) ?></span><?php endif; ?><?php if ($d['simulated']): ?><span class="cs-tag"><?= $e($t['simulated']) ?></span><?php endif; ?></td>
+            <td class="cs-ip"><code><?= $e($d['value']) ?></code><?php if ($d['type'] !== 'ban'): ?><span class="cs-tag"><?= $e($d['type']) ?></span><?php endif; ?><?php if ($d['simulated']): ?><span class="cs-tag"><?= $e($t['simulated']) ?></span><?php endif; ?></td>
             <td><?= $e($d['scenario']) ?></td>
             <td><span title="<?= $e($d['as']) ?>"><?= $e($d['country']) ?></span></td>
-            <td class="cs-muted"><?= $e($d['machine']) ?></td>
+            <td class="cs-muted"><?= $machine_name($d['machine']) ?></td>
             <td class="cs-muted"><?= $e($d['origin']) ?></td>
             <td class="cs-num"><?= $e($d['remaining'] === null ? '' : crowdsec_format_seconds($d['remaining'], $t)) ?></td>
           </tr>
@@ -231,10 +238,10 @@ $load_error = static function (array $result) use ($t, $e): string {
         <?php foreach ($alert_rows as $a): ?>
           <tr>
             <td style="white-space:nowrap"><?= $seen($a['created']) ?></td>
-            <td><code><?= $e($a['value']) ?></code></td>
+            <td class="cs-ip"><code><?= $e($a['value']) ?></code></td>
             <td><?= $e($a['scenario']) ?><?php if ($a['simulated']): ?><span class="cs-tag"><?= $e($t['simulated']) ?></span><?php endif; ?></td>
             <td><?= $e($a['country']) ?></td>
-            <td class="cs-muted"><?= $e($a['machine']) ?></td>
+            <td class="cs-muted"><?= $machine_name($a['machine']) ?></td>
             <td class="cs-num"><?= (int) $a['events'] ?></td>
             <td class="cs-num"><?= (int) $a['decisions'] ?></td>
           </tr>
