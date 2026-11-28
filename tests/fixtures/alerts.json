@@ -1,0 +1,6 @@
+[
+  {"id": 12, "machine_id": "heimdall", "scenario": "crowdsecurity/ssh-bf", "created_at": "__NOW_MINUS_600__", "events_count": 6, "simulated": false,
+   "source": {"ip": "198.51.100.7", "value": "198.51.100.7", "cn": "CN"}, "decisions": [{"id": 101}]},
+  {"id": 14, "machine_id": "heimdall", "scenario": "crowdsecurity/exim-spam", "created_at": "__NOW_MINUS_120__", "events_count": 3, "simulated": true,
+   "source": {"ip": "192.0.2.44", "value": "192.0.2.44", "cn": "US"}, "decisions": []}
+]

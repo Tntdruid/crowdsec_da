@@ -1,0 +1,4 @@
+[
+  {"name": "fw-heimdall", "ip_address": "10.0.0.2", "revoked": false, "last_pull": "__NOW_MINUS_30__", "type": "crowdsec-firewall-bouncer", "version": "v0.0.38"},
+  {"name": "old-bouncer", "ip_address": "127.0.0.1", "revoked": true, "last_pull": "__NOW_MINUS_7200__", "type": "x", "version": ""}
+]

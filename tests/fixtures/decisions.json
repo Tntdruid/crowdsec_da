@@ -1,0 +1,8 @@
+[
+  {"id": 12, "machine_id": "heimdall", "scenario": "crowdsecurity/ssh-bf", "created_at": "__NOW_MINUS_600__",
+   "source": {"ip": "198.51.100.7", "value": "198.51.100.7", "cn": "CN", "as_name": "Example AS", "scope": "Ip"},
+   "decisions": [{"id": 101, "origin": "crowdsec", "scenario": "crowdsecurity/ssh-bf", "scope": "Ip", "value": "198.51.100.7", "type": "ban", "duration": "3h50m12.123456s", "simulated": false}]},
+  {"id": 13, "machine_id": "thor", "scenario": "manual 'ban' from 'root'", "created_at": "__NOW_MINUS_60__",
+   "source": {"value": "203.0.113.0/24", "scope": "Range"},
+   "decisions": [{"id": 102, "origin": "cscli", "scenario": "manual <b>ban</b>", "scope": "Range", "value": "203.0.113.0/24", "type": "ban", "duration": "167h59m1s", "simulated": true}]}
+]

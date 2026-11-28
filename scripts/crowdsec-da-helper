@@ -1,0 +1,81 @@
+#!/bin/sh
+# crowdsec-da-helper -- the only program the crowdsec_da DirectAdmin plugin
+# may run as root (through sudo, see scripts/install.sh). It runs a fixed
+# set of read-only cscli/systemctl queries and takes no free-form input.
+#
+# install.sh copies this file to /usr/local/sbin/crowdsec-da-helper (root
+# owned), because files inside the plugin directory belong to diradmin.
+
+set -u
+PATH=/usr/sbin:/usr/bin:/sbin:/bin:/usr/local/sbin:/usr/local/bin
+export PATH
+CONF_DIR=/etc/crowdsec
+
+usage() {
+    echo "usage: crowdsec-da-helper services|info|machines|bouncers|decisions|alerts" >&2
+    exit 2
+}
+
+need_cscli() {
+    command -v cscli >/dev/null 2>&1 || {
+        echo "crowdsec-da-helper: cscli not found" >&2
+        exit 127
+    }
+}
+
+# Prints "agent" when this host's own LAPI is switched off
+# (api.server.enable: false), otherwise "lapi". config.yaml.local, when
+# present, is read last so it wins, as it does in CrowdSec itself.
+lapi_mode() {
+    files="$CONF_DIR/config.yaml"
+    [ -f "$CONF_DIR/config.yaml.local" ] && files="$files $CONF_DIR/config.yaml.local"
+    # shellcheck disable=SC2086
+    awk '
+        /^[[:space:]]*(#|$)/ { next }
+        { match($0, /^ */); ind = RLENGTH; key = $1 }
+        ind == 0 { in_api = (key == "api:"); in_srv = 0; child = -1; next }
+        in_api && child < 0 { child = ind }
+        in_api && ind == child { in_srv = (key == "server:"); next }
+        in_api && in_srv && key == "enable:" { v = $2; gsub(/["\047]/, "", v); enable = v }
+        END { print (enable == "false") ? "agent" : "lapi" }
+    ' $files 2>/dev/null || echo lapi
+}
+
+[ $# -eq 1 ] || usage
+
+case $1 in
+services)
+    for unit in crowdsec crowdsec-firewall-bouncer; do
+        state=$(systemctl is-active "$unit" 2>/dev/null) || true
+        printf '%s %s\n' "$unit" "${state:-unknown}"
+    done
+    ;;
+info)
+    need_cscli
+    printf 'mode=%s\n' "$(lapi_mode)"
+    # Only the url line: the file also holds the machine's password.
+    url=$(sed -n 's/^url:[[:space:]]*//p' "$CONF_DIR/local_api_credentials.yaml" 2>/dev/null | head -n 1)
+    printf 'url=%s\n' "$url"
+    version=$(cscli version 2>&1 | sed -n 's/^version:[[:space:]]*//p' | head -n 1)
+    printf 'version=%s\n' "$version"
+    ;;
+machines)
+    need_cscli
+    exec cscli machines list -o json
+    ;;
+bouncers)
+    need_cscli
+    exec cscli bouncers list -o json
+    ;;
+decisions)
+    need_cscli
+    exec cscli decisions list -o json
+    ;;
+alerts)
+    need_cscli
+    exec cscli alerts list -o json --limit 50
+    ;;
+*)
+    usage
+    ;;
+esac

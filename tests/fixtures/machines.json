@@ -1,0 +1,5 @@
+[
+  {"machineId": "14c0c77393a4468d928828ce5f46bf3dQOkf3zzpRxfHljOE", "ipAddress": "10.0.0.3", "isValidated": true, "last_heartbeat": "__NOW_MINUS_30__", "version": "v1.6.8-rpm"},
+  {"machineId": "heimdall", "ipAddress": "10.0.0.2", "isValidated": true, "last_heartbeat": "__NOW_MINUS_7200__", "version": "v1.6.8-rpm"},
+  {"machineId": "newbox", "ipAddress": "10.0.0.9", "isValidated": false, "last_heartbeat": "0001-01-01T00:00:00Z", "version": ""}
+]
