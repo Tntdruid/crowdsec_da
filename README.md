@@ -20,8 +20,12 @@ Four tabs:
   Adding an address also lifts its active bans. New entries go into an
   allowlist called `directadmin`, created on first use.
 - **Rules**: installed collections, scenarios, parsers, postoverflows and
-  AppSec items with version and description; scenarios in simulation mode,
-  locally changed (tainted) items and available updates are marked.
+  AppSec items in groups that fold open and shut, with version and
+  description; scenarios in simulation mode, locally changed (tainted) and
+  local items, disabled items and available updates are marked, and "Only
+  marked" shows just those. The tab also shows whether CrowdSec's nightly
+  `crowdsec-hubupdate.timer` is active, when it last ran and when it runs
+  next.
 
 On a server whose own LAPI is switched off (`api.server.enable: false`, an
 agent that reports to another server's LAPI) the page says which LAPI it
@@ -43,8 +47,9 @@ root. `scripts/install.sh` therefore:
 
 The helper only knows fixed subcommands. The read-only ones (`services`,
 `info`, `machines`, `bouncers`, `decisions`, `alerts`, `hub`, `simulation`,
-`allowlists`, `allowlist <name>`) run the matching `cscli ... -o json`,
-`systemctl is-active` or read `simulation.yaml`; from
+`hubtimer`, `allowlists`, `allowlist <name>`) run the matching
+`cscli ... -o json`, `systemctl is-active`/`systemctl show` or read
+`simulation.yaml`; from
 `local_api_credentials.yaml` it prints only the `url` line, never the
 password. `allow-add <ip|cidr> <hours> <comment>` and
 `allow-remove <list> <ip|cidr>` change allowlists; the helper validates every
@@ -112,6 +117,8 @@ tests/                         Tests and cscli sample output
 
 ## Release
 
-Push a tag that matches `version` in `plugin.conf` (for example `v1.0`); the
-GitHub Action builds `crowdsec_da.tar.gz` and `version.txt` for the Plugin
-Manager.
+Add a `## <version> — <date>` section to `CHANGELOG.md`, set `version` in
+`plugin.conf`, and push a matching tag (for example `v1.3`). The GitHub
+Action runs the tests, builds `crowdsec_da.tar.gz` and `version.txt` for the
+Plugin Manager, and publishes a release whose notes are that changelog
+section plus update instructions (`.github/release-notes.sh`).

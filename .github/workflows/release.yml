@@ -1,6 +1,6 @@
 # Builds the tarball DirectAdmin's plugin manager installs (see update_url
 # and version_url in plugin.conf). Push a tag matching plugin.conf's
-# version, e.g. "v1.0", to publish a release.
+# version, e.g. "v1.3", to publish a release.
 name: Release
 
 on:
@@ -16,6 +16,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Run tests
+        run: |
+          php tests/run.php
+          sh tests/helper.sh
+
       - name: Check tag matches plugin.conf version
         run: |
           version=$(sed -n 's/^version=//p' plugin.conf)
@@ -24,6 +29,8 @@ jobs:
             exit 1
           fi
           printf '%s' "$version" > version.txt
+          # Fail before building anything if CHANGELOG.md has no section for it.
+          sh .github/release-notes.sh "$version" > /dev/null
 
       # git archive puts plugin.conf at the tarball root, as DirectAdmin
       # expects, keeps the executable bits and honours export-ignore.
@@ -34,5 +41,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          version=$(cat version.txt)
+          sh .github/release-notes.sh "$version" > notes.md
           gh release create "$GITHUB_REF_NAME" crowdsec_da.tar.gz version.txt \
-            --title "$GITHUB_REF_NAME" --notes "See CHANGELOG.md for changes."
+            --title "crowdsec_da $version" --notes-file notes.md

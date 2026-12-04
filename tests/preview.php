@@ -17,6 +17,8 @@ function crowdsec_run(string ...$args): array
             return array(0, 'mode=' . ($_GET['mode'] ?? 'lapi') . "\nurl=http://10.0.0.3:8080\nversion=v1.8.2-rpm-pragmatic-amd64\n", '');
         case 'secret':
             return array(0, str_repeat('ab', 32), '');
+        case 'hubtimer':
+            return array(0, $fixture('hubtimer.txt'), '');
         case 'simulation':
             return array(0, $fixture('simulation.yaml'), '');
         case 'allowlist console-list':

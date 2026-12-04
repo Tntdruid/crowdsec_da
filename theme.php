@@ -122,6 +122,24 @@
   .cs-page .cs-btn.cs-danger { border-color: #b3261e; background: transparent; color: #b3261e; text-transform: none; padding: 3px 12px; }
   .cs-page .cs-btn.cs-danger:hover { background: #b3261e; color: #fff; }
   .cs-page pre code { word-break: normal; }
+  /* Rules tab: collapsible groups with compact one-line rows */
+  .cs-page .cs-status .cs-svcs { gap: 8px; }
+  .cs-page .cs-rulebar { margin-top: 10px; align-items: center; }
+  .cs-page label.cs-check { display: inline-flex; gap: 8px; align-items: center; margin: 0; color: inherit; font-size: 13px; font-weight: 500; cursor: pointer; }
+  .cs-page label.cs-check input { width: 16px; min-width: 0; height: 16px; margin: 0; accent-color: var(--cs-primary); }
+  .cs-page details.cs-group { margin: 10px 0 0; background: var(--cs-bg); }
+  .cs-page details.cs-group summary { display: flex; gap: 8px; align-items: center; color: inherit; font-size: 14px; font-weight: 500; }
+  .cs-page details.cs-group summary .cs-count, .cs-page details.cs-group summary .cs-tag { margin-left: 0; }
+  .cs-page details.cs-group table { border: 0; border-radius: 0; }
+  /* Fixed columns, so every group's table lines up with the others. */
+  .cs-page table.cs-rules { table-layout: fixed; min-width: 640px; }
+  .cs-page table.cs-rules th:nth-child(1) { width: 34%; }
+  .cs-page table.cs-rules th:nth-child(3) { width: 80px; }
+  .cs-page table.cs-rules th:nth-child(4) { width: 170px; }
+  .cs-page table.cs-rules td { padding-top: 5px; padding-bottom: 5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .cs-page table.cs-rules td.cs-rule code { word-break: normal; }
+  .cs-page table.cs-rules td.cs-tags { white-space: nowrap; }
+  .cs-page table.cs-rules td.cs-tags .cs-tag:first-child { margin-left: 0; }
   :root[data-mode="dark"] .cs-page .cs-tag.cs-sim { border-color: #7a5a14; background: #3a2c0b; color: #f3c969; }
   :root[data-mode="dark"] .cs-page .cs-tag.cs-alert, :root[data-mode="dark"] .cs-page .cs-notice.cs-bad { border-color: #7f2a24; background: #3b1715; color: #f2a29b; }
   :root[data-mode="dark"] .cs-page .cs-notice.cs-good { border-color: #24603a; background: #12301e; color: #8fd8a8; }

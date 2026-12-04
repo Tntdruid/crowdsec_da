@@ -17,7 +17,7 @@ SECRET_FILE=/etc/crowdsec-da/secret
 OWN_LIST=directadmin
 
 usage() {
-    echo "usage: crowdsec-da-helper services|info|machines|bouncers|decisions|alerts|hub|simulation|allowlists|secret" >&2
+    echo "usage: crowdsec-da-helper services|info|machines|bouncers|decisions|alerts|hub|simulation|hubtimer|allowlists|secret" >&2
     echo "       crowdsec-da-helper allowlist <name>" >&2
     echo "       crowdsec-da-helper allow-add <ip|cidr> <hours, 0 = permanent> <comment>" >&2
     echo "       crowdsec-da-helper allow-remove <allowlist> <ip|cidr>" >&2
@@ -108,6 +108,14 @@ hub)
 simulation)
     [ $# -eq 0 ] || usage
     cat "$CONF_DIR/simulation.yaml" 2>/dev/null || true
+    ;;
+hubtimer)
+    # The packages' nightly "cscli hub update/upgrade" timer, and how its
+    # last run ended.
+    [ $# -eq 0 ] || usage
+    systemctl show crowdsec-hubupdate.timer -p LoadState -p ActiveState \
+        -p LastTriggerUSec -p NextElapseUSecRealtime 2>/dev/null || true
+    systemctl show crowdsec-hubupdate.service -p Result 2>/dev/null | sed 's/^/Service/' || true
     ;;
 allowlists)
     [ $# -eq 0 ] || usage

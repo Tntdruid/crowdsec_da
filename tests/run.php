@@ -66,6 +66,7 @@ function lapi_fake(): array
         'alerts' => array(0, fixture('alerts.json'), ''),
         'hub' => array(0, fixture('hub.json'), ''),
         'simulation' => array(0, fixture('simulation.yaml'), ''),
+        'hubtimer' => array(0, fixture('hubtimer.txt'), ''),
         'allowlists' => array(0, fixture('allowlists.json'), ''),
         'allowlist console-list' => array(0, fixture('allowlist-console-list.json'), ''),
         'secret' => array(0, TEST_SECRET . "\n", ''),
@@ -112,6 +113,16 @@ $sim = crowdsec_simulation("simulation: true\nexclusions:\n- crowdsecurity/ssh-b
 check(!crowdsec_is_simulated('crowdsecurity/ssh-bf', $sim) && crowdsec_is_simulated('crowdsecurity/exim-spam', $sim), 'exclusions are live when global is on');
 check(crowdsec_simulation('') === array('global' => false, 'exclusions' => array()), 'missing simulation.yaml means nothing simulated');
 
+// --- hub update timer ----------------------------------------------------------
+$timer = crowdsec_hub_timer(fixture('hubtimer.txt'));
+check($timer['state'] === 'up', 'active timer with a successful run is up');
+check($timer['last'] === strtotime('2026-12-03T23:00:12Z') && $timer['next'] === strtotime('2026-12-04T23:02:03Z'), 'reads systemd timestamps with weekday and zone');
+check(crowdsec_hub_timer(str_replace('ServiceResult=success', 'ServiceResult=exit-code', fixture('hubtimer.txt')))['state'] === 'down', 'a failed last run is down');
+check(crowdsec_hub_timer(str_replace('ActiveState=active', 'ActiveState=inactive', fixture('hubtimer.txt')))['state'] === 'warn', 'a stopped timer is a warning');
+$missing = crowdsec_hub_timer("LoadState=not-found\nActiveState=inactive\nLastTriggerUSec=n/a\nNextElapseUSecRealtime=\nServiceResult=success\n");
+check($missing['state'] === 'missing' && $missing['last'] === null && $missing['next'] === null, 'no timer unit is missing, with no times');
+check(crowdsec_hub_timer('')['state'] === 'missing', 'no systemctl output is missing');
+
 // --- LAPI host ---------------------------------------------------------------
 $GLOBALS['fake'] = lapi_fake();
 $GLOBALS['calls'] = array();
@@ -149,6 +160,14 @@ check(preg_match('#crowdsecurity/ssh-bf</code>.*?</tr>#s', $html, $m) === 1 && s
 check(strpos($html, $t['rules_tainted']) !== false && strpos($html, $t['rules_local']) !== false && strpos($html, $t['rules_update']) !== false, 'shows tainted, local and update tags');
 check(strpos($html, '&lt;script&gt;alert(1)&lt;/script&gt;') !== false, 'escapes hub descriptions');
 check(strpos($html, $t['rules_postoverflows']) === false, 'empty hub groups are left out');
+check(substr_count($html, '<details class="cs-group"') === 3, 'each non-empty hub group is a collapsible block');
+check(preg_match('#<details class="cs-group" open>\s*<summary>' . preg_quote($t['rules_collections'], '#') . ' #', $html) === 1 && substr_count($html, '<details class="cs-group" open>') === 1, 'only collections start open');
+check(substr_count($html, 'data-flagged="1"') === 4 && substr_count($html, 'data-flagged="0"') === 2, 'simulated, tainted, local and outdated items are flagged');
+check(preg_match('#id="cs-only-flagged"> [^<]*<span class="cs-count">4</span>#', $html) === 1, 'the only-flagged toggle shows the total');
+check(strpos($html, sprintf($t['rules_flagged'], 3)) !== false && strpos($html, sprintf($t['rules_flagged'], 1)) !== false, 'each group summary counts its flagged items');
+check(strpos($html, 'title="Detect ssh bruteforce">Detect ssh bruteforce</td>') !== false, 'descriptions sit in their own clipped column with a tooltip');
+check(strpos($html, $t['rules_timer_ok']) !== false && strpos($html, 'title="' . date('Y-m-d H:i', strtotime('2026-12-04T23:02:03Z')) . '"') !== false, 'shows the hub update timer and its next run');
+check(strpos($html, htmlspecialchars($t['rules_timer_hint'])) === false, 'no missing-timer hint when the timer exists');
 
 // --- allowlist actions -----------------------------------------------------------
 $GLOBALS['calls'] = array();
@@ -207,6 +226,10 @@ check(!calls_of('machines') && !calls_of('bouncers') && !calls_of('allowlists'),
 check(!calls_of('secret') && strpos($html, 'name="token"') === false, 'agent shows no change forms');
 check(strpos($html, $t['intro_agent']) !== false && strpos($html, $t['allow_agent']) !== false, 'agent points to the LAPI for allowlists');
 check(strpos($html, '198.51.100.7') !== false && strpos($html, 'crowdsecurity/ssh-bf') !== false, 'agent still shows bans and its own rules');
+
+$GLOBALS['fake']['hubtimer'] = array(0, "LoadState=not-found\n", '');
+$html = render();
+check(strpos($html, $t['rules_timer_missing']) !== false && strpos($html, htmlspecialchars($t['rules_timer_hint'])) !== false, 'a server without the timer gets a hint');
 
 // --- empty lists and errors ----------------------------------------------------
 $GLOBALS['fake'] = lapi_fake();

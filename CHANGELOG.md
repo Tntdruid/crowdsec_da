@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.3 — 2026-12-04
+
+- **Rules tab is easier to scan.** Each group (collections, scenarios,
+  parsers, ...) folds open and shut; only collections start open. A group's
+  header shows how many of its items are marked.
+- **"Only marked"** shows just the rules worth a look: scenarios in
+  simulation, locally changed (tainted) and local items, available updates
+  and disabled items.
+- Rule rows are one line each, with the description in its own column (full
+  text on hover), and the columns line up across groups.
+- The filter box searches every group and opens the groups with matches.
+- **Automatic updates:** the Rules tab shows CrowdSec's nightly
+  `crowdsec-hubupdate.timer`: whether it is active, when it last ran and
+  whether that run worked, and when it runs next. A server without the timer
+  gets a hint.
+- Release notes are built from this changelog, with update instructions and
+  a link to the changes since the previous release.
+
 ## 1.2 — 2026-12-04
 
 - New look, shared with the radicale_dav plugin (`theme.php`): it takes

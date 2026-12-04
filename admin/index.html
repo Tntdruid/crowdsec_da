@@ -322,12 +322,30 @@ $counts = array(
 
   <!-- ===== Rules ===== -->
   <section class="cs-panel" id="cs-panel-rules" role="tabpanel" aria-labelledby="cs-tab-rules"<?= $tab === 'rules' ? '' : ' hidden' ?>>
-    <div class="cs-head">
-      <p class="cs-muted" style="margin:0"><?= $e($t['rules_intro']) ?></p>
-<?php if ($hub_groups): ?>
-      <input type="search" class="cs-filter" data-filter-all="cs-rules" placeholder="<?= $e($t['filter']) ?>" aria-label="<?= $e($t['filter']) ?>">
+<?php
+$timer = $status['hubtimer'];
+$timer_badge = array('up' => array('up', 'rules_timer_ok'), 'warn' => array('warn', 'rules_timer_stopped'), 'down' => array('down', 'rules_timer_failed'), 'missing' => array('warn', 'rules_timer_missing'))[$timer['state']];
+$flagged_total = 0;
+foreach ($hub_groups as $rows) {
+    $flagged_total += count(array_filter($rows, static function (array $r): bool { return $r['flagged']; }));
+}
+?>
+    <h3><?= $e($t['rules_timer']) ?></h3>
+    <div class="cs-status">
+      <span class="cs-svc"><strong>crowdsec-hubupdate.timer</strong><?= $badge($timer_badge[0], $t[$timer_badge[1]]) ?></span>
+<?php if ($timer['state'] !== 'missing'): ?>
+      <span class="cs-svcs">
+        <span class="cs-probe"><span><?= $e($t['rules_timer_last']) ?></span><code<?= $timer['last'] !== null ? ' title="' . $e(date('Y-m-d H:i', $timer['last'])) . '"' : '' ?>><?= $e(crowdsec_ago($timer['last'], $t, $now)) ?></code></span>
+        <span class="cs-probe"><span><?= $e($t['rules_timer_next']) ?></span><code<?= $timer['next'] !== null ? ' title="' . $e(date('Y-m-d H:i', $timer['next'])) . '"' : '' ?>><?= $e($timer['next'] === null ? '-' : sprintf($t['in'], crowdsec_format_seconds(max(60, $timer['next'] - $now), $t))) ?></code></span>
+      </span>
 <?php endif; ?>
     </div>
+<?php if ($timer['state'] === 'missing'): ?>
+    <p class="cs-muted"><?= $e($t['rules_timer_hint']) ?></p>
+<?php endif; ?>
+
+    <h3><?= $e($t['rules_installed']) ?></h3>
+    <p class="cs-muted"><?= $e($t['rules_intro']) ?></p>
 <?php if ($status['simulation']['global']): ?>
     <p><?= $tag($t['simulated'], 'cs-sim') ?> <?= $e($t['rules_global_sim']) ?></p>
 <?php endif; ?>
@@ -336,27 +354,29 @@ $counts = array(
 <?php elseif (!$hub_groups): ?>
     <p class="cs-empty"><?= $e($t['rules_none']) ?></p>
 <?php else: ?>
-<?php foreach ($hub_groups as $type => $rows): ?>
-    <h3><?= $e($t[CROWDSEC_DA_HUB_TYPES[$type]]) ?> <span class="cs-count"><?= count($rows) ?></span></h3>
-    <div class="cs-scroll"><table class="cs-data cs-rules">
-      <thead><tr><th><?= $e($t['col_rule']) ?></th><th><?= $e($t['col_version']) ?></th><th><?= $e($t['col_status']) ?></th></tr></thead>
-      <tbody>
+    <div class="cs-head cs-rulebar">
+      <label class="cs-check"><input type="checkbox" id="cs-only-flagged"<?= $flagged_total === 0 ? ' disabled' : '' ?>> <?= $e($t['rules_only_flagged']) ?> <span class="cs-count"><?= $flagged_total ?></span></label>
+      <input type="search" class="cs-filter" id="cs-rules-filter" placeholder="<?= $e($t['filter']) ?>" aria-label="<?= $e($t['filter']) ?>">
+    </div>
+<?php foreach ($hub_groups as $type => $rows): $flagged = count(array_filter($rows, static function (array $r): bool { return $r['flagged']; })); ?>
+    <details class="cs-group"<?= $type === 'collections' ? ' open' : '' ?>>
+      <summary><?= $e($t[CROWDSEC_DA_HUB_TYPES[$type]]) ?> <span class="cs-count"><?= count($rows) ?></span><?= $flagged ? $tag(sprintf($t['rules_flagged'], $flagged), 'cs-sim') : '' ?></summary>
+      <div class="cs-scroll"><table class="cs-data cs-rules">
+        <thead><tr><th><?= $e($t['col_rule']) ?></th><th><?= $e($t['col_description']) ?></th><th><?= $e($t['col_version']) ?></th><th><?= $e($t['col_status']) ?></th></tr></thead>
+        <tbody>
 <?php foreach ($rows as $r): ?>
-        <tr>
-          <td><code><?= $e($r['name']) ?></code><?php if ($r['description'] !== ''): ?><span class="cs-desc"><?= $e($r['description']) ?></span><?php endif; ?></td>
-          <td class="cs-muted"><?= $e($r['version']) ?></td>
-          <td class="cs-act" style="text-align:left">
-            <?= $r['disabled'] ? $tag($t['rules_disabled'], 'cs-alert') : '' ?>
-            <?= $r['simulated'] ? $tag($t['simulated'], 'cs-sim') : '' ?>
-            <?= $r['tainted'] ? $tag($t['rules_tainted']) : '' ?>
-            <?= $r['local'] ? $tag($t['rules_local']) : '' ?>
-            <?= $r['update'] ? $tag($t['rules_update']) : '' ?>
-          </td>
-        </tr>
+          <tr data-flagged="<?= $r['flagged'] ? '1' : '0' ?>">
+            <td class="cs-rule" title="<?= $e($r['name']) ?>"><code><?= $e($r['name']) ?></code></td>
+            <td class="cs-clip cs-muted" title="<?= $e($r['description']) ?>"><?= $e($r['description']) ?></td>
+            <td class="cs-muted"><?= $e($r['version']) ?></td>
+            <td class="cs-tags"><?= $r['disabled'] ? $tag($t['rules_disabled'], 'cs-alert') : '' ?><?= $r['simulated'] ? $tag($t['simulated'], 'cs-sim') : '' ?><?= $r['tainted'] ? $tag($t['rules_tainted']) : '' ?><?= $r['local'] ? $tag($t['rules_local']) : '' ?><?= $r['update'] ? $tag($t['rules_update']) : '' ?></td>
+          </tr>
 <?php endforeach; ?>
-      </tbody>
-    </table></div>
+        </tbody>
+      </table></div>
+    </details>
 <?php endforeach; ?>
+    <p class="cs-empty" id="cs-rules-none" hidden><?= $e($t['rules_no_match']) ?></p>
 <?php endif; ?>
   </section>
 </div>
@@ -392,6 +412,7 @@ $counts = array(
     // Filter boxes: one table, or every table of a kind.
     Array.prototype.forEach.call(page.querySelectorAll('.cs-filter'), function (input) {
       var one = input.getAttribute('data-filter');
+      if (!one && !input.getAttribute('data-filter-all')) { return; }
       var tables = one ? [document.getElementById(one)] : page.querySelectorAll('table.' + input.getAttribute('data-filter-all'));
       input.addEventListener('input', function () {
         var needle = input.value.toLowerCase();
@@ -403,6 +424,37 @@ $counts = array(
         });
       });
     });
+
+    // Rules: the filter and "only flagged" work across every group; a group
+    // opens when it has matches, hides when it has none, and goes back to
+    // how it was once both are cleared.
+    var ruleFilter = document.getElementById('cs-rules-filter');
+    var onlyFlagged = document.getElementById('cs-only-flagged');
+    if (ruleFilter && onlyFlagged) {
+      var groups = page.querySelectorAll('details.cs-group');
+      Array.prototype.forEach.call(groups, function (group) { group.setAttribute('data-open', group.open ? '1' : '0'); });
+      var applyRules = function () {
+        var needle = ruleFilter.value.toLowerCase();
+        var only = onlyFlagged.checked;
+        var active = needle !== '' || only;
+        var any = false;
+        Array.prototype.forEach.call(groups, function (group) {
+          var shown = 0;
+          Array.prototype.forEach.call(group.querySelectorAll('tbody tr'), function (row) {
+            var show = (!only || row.getAttribute('data-flagged') === '1') &&
+              (needle === '' || row.textContent.toLowerCase().indexOf(needle) !== -1);
+            row.hidden = !show;
+            if (show) { shown++; }
+          });
+          group.hidden = active && shown === 0;
+          group.open = active ? shown > 0 : group.getAttribute('data-open') === '1';
+          if (!group.hidden) { any = true; }
+        });
+        document.getElementById('cs-rules-none').hidden = any;
+      };
+      ruleFilter.addEventListener('input', applyRules);
+      onlyFlagged.addEventListener('change', applyRules);
+    }
 
     Array.prototype.forEach.call(page.querySelectorAll('form[data-confirm]'), function (form) {
       form.addEventListener('submit', function (event) {

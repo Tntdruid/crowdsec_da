@@ -297,6 +297,10 @@ function crowdsec_hub_rows(array $hub, array $simulation): array
                 'disabled' => $state !== '' && strpos($state, 'enabled') === false,
                 'simulated' => $type === 'scenarios' && crowdsec_is_simulated($name, $simulation),
             );
+            // Worth a look: anything that differs from a plain hub install.
+            $row = &$rows[count($rows) - 1];
+            $row['flagged'] = $row['tainted'] || $row['local'] || $row['update'] || $row['disabled'] || $row['simulated'];
+            unset($row);
         }
         usort($rows, static function (array $a, array $b): int {
             return strcmp($a['name'], $b['name']);
@@ -306,6 +310,43 @@ function crowdsec_hub_rows(array $hub, array $simulation): array
         }
     }
     return $groups;
+}
+
+/**
+ * Parses `systemctl show` output for crowdsec-hubupdate.timer (see the
+ * helper's hubtimer command). 'state' is 'up' (timer running, last run fine),
+ * 'warn' (timer stopped), 'down' (last run failed) or 'missing'.
+ */
+function crowdsec_hub_timer(string $out): array
+{
+    $v = crowdsec_lines($out, '=');
+    $time = static function (string $key) use ($v): ?int {
+        $raw = trim((string) ($v[$key] ?? ''));
+        if ($raw === '' || $raw === 'n/a' || $raw === '0') {
+            return null;
+        }
+        $ts = strtotime($raw);
+        if ($ts === false) {
+            // "Sat 2026-12-05 00:02:03 CET": drop the weekday, zone abbreviations vary.
+            $ts = strtotime(preg_replace('/^[A-Za-z]{3}\s+/', '', $raw));
+        }
+        return ($ts === false || $ts < 315532800) ? null : $ts;
+    };
+    $timer = array(
+        'last' => $time('LastTriggerUSec'),
+        'next' => $time('NextElapseUSecRealtime'),
+        'result' => (string) ($v['ServiceResult'] ?? ''),
+    );
+    if (($v['LoadState'] ?? '') !== 'loaded') {
+        $timer['state'] = 'missing';
+    } elseif (($v['ActiveState'] ?? '') !== 'active') {
+        $timer['state'] = 'warn';
+    } elseif ($timer['result'] !== '' && $timer['result'] !== 'success') {
+        $timer['state'] = 'down';
+    } else {
+        $timer['state'] = 'up';
+    }
+    return $timer;
 }
 
 /** Entries of every allowlist, newest first. Returns the same shape as crowdsec_json(). */
@@ -448,5 +489,7 @@ function crowdsec_status(): array
     $status['hub'] = crowdsec_json('hub');
     list(, $simulation_yaml) = crowdsec_run('simulation');
     $status['simulation'] = crowdsec_simulation((string) $simulation_yaml);
+    list(, $timer_out) = crowdsec_run('hubtimer');
+    $status['hubtimer'] = crowdsec_hub_timer((string) $timer_out);
     return $status;
 }

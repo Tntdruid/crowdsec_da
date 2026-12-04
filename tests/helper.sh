@@ -33,6 +33,7 @@ check "allow-remove rejects a bad target" 2 "$(run allow-remove directadmin "x y
 check "allow-remove accepts good input" 127 "$(run allow-remove directadmin 1.2.3.4)"
 check "allowlist rejects a bad name" 2 "$(run allowlist "a b")"
 check "read commands take no arguments" 2 "$(run hub extra)"
+check "hubtimer takes no arguments" 2 "$(run hubtimer x)"
 
 # Pull lapi_mode() out of the helper and run it against sample configs.
 eval "$(sed -n '/^lapi_mode()/,/^}/p' "$HELPER")"
