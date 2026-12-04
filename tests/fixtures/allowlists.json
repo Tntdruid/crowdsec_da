@@ -1,0 +1,8 @@
+[
+  {"name": "directadmin", "description": "Managed from DirectAdmin (crowdsec_da)", "console_managed": false, "created_at": "__NOW_MINUS_7200__",
+   "items": [
+     {"value": "87.61.100.252", "description": "hjemme (by admin)", "expiration": "0001-01-01T00:00:00Z", "created_at": "__NOW_MINUS_3600__"},
+     {"value": "192.0.2.0/24", "description": "<b>monitoring</b>", "expiration": "__NOW_PLUS_90000__", "created_at": "__NOW_MINUS_60__"}
+   ]},
+  {"name": "console-list", "description": "", "console_managed": true, "created_at": "__NOW_MINUS_7200__"}
+]

@@ -1,0 +1,15 @@
+{
+  "collections": [
+    {"name": "crowdsecurity/linux", "status": "enabled", "local_version": "0.2", "description": "core linux support : syslog+geoip+ssh"}
+  ],
+  "scenarios": [
+    {"name": "crowdsecurity/ssh-bf", "status": "enabled", "local_version": "0.3", "description": "Detect ssh bruteforce"},
+    {"name": "crowdsecurity/exim-spam", "status": "enabled", "local_version": "0.1", "description": "Detect spam relayed through exim"},
+    {"name": "me/custom", "status": "enabled,local", "local_version": "", "description": "<script>alert(1)</script>"},
+    {"name": "crowdsecurity/http-probing", "status": "enabled,tainted", "local_version": "0.4", "description": ""}
+  ],
+  "parsers": [
+    {"name": "crowdsecurity/sshd-logs", "status": "enabled,update-available", "local_version": "2.9", "description": "Parse openSSH logs"}
+  ],
+  "postoverflows": []
+}

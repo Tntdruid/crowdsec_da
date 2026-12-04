@@ -8,22 +8,44 @@ $e = static function ($value): string {
     return htmlspecialchars((string) $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 };
 $now = time();
+
+// DirectAdmin runs plugins via the PHP CLI, so request data arrives in
+// environment variables instead of $_GET/$_POST.
+parse_str((string) getenv('QUERY_STRING'), $query);
+parse_str((string) getenv('POST'), $posted);
+$request = array_merge($query, $posted, $_GET, $_POST);
+
+// Changes first, so the page below already shows their result.
+$token = null;
+$notice = null;
+if (isset($request['action'])) {
+    $token = crowdsec_csrf_token();
+    $notice = crowdsec_handle_action($request, $token);
+}
 $status = crowdsec_status();
+$ready = $status['setup_error'] === null;
+if ($ready && $status['is_lapi'] && $token === null) {
+    $token = crowdsec_csrf_token();
+}
+
+$tabs = array('overview' => 'tab_overview', 'bans' => 'tab_bans', 'allowlist' => 'tab_allowlist', 'rules' => 'tab_rules');
+$tab = (string) ($request['tab'] ?? ($notice !== null ? 'allowlist' : 'overview'));
+if (!isset($tabs[$tab])) {
+    $tab = 'overview';
+}
+$my_ip = (string) getenv('REMOTE_ADDR');
+if (filter_var($my_ip, FILTER_VALIDATE_IP) === false) {
+    $my_ip = '';
+}
 
 $badge = static function (string $kind, string $label) use ($e): string {
-    return '<span class="cs-badge cs-badge--' . $e($kind) . '"><span class="cs-dot" aria-hidden="true"></span>' . $e($label) . '</span>';
+    $class = array('up' => 'cs-ok', 'warn' => 'cs-warn', 'down' => 'cs-fail', 'unknown' => 'cs-warn')[$kind] ?? 'cs-warn';
+    return '<span class="cs-badge ' . $class . '">' . $e($label) . '</span>';
 };
 $service_badge = static function (string $state) use ($t, $badge): string {
-    if ($state === 'active') {
-        return $badge('up', $t['state_active']);
-    }
-    if ($state === 'failed') {
-        return $badge('down', $t['state_failed']);
-    }
-    if ($state === 'inactive') {
-        return $badge('down', $t['state_inactive']);
-    }
-    return $badge('unknown', $t['state_unknown']);
+    $map = array('active' => array('up', 'state_active'), 'failed' => array('down', 'state_failed'), 'inactive' => array('down', 'state_inactive'));
+    list($kind, $key) = $map[$state] ?? array('unknown', 'state_unknown');
+    return $badge($kind, $t[$key]);
 };
 $seen = static function (?int $ts) use ($t, $e, $now): string {
     $title = $ts === null ? '' : ' title="' . $e(date('Y-m-d H:i:s', $ts)) . '"';
@@ -35,232 +57,364 @@ $machine_name = static function (string $name) use ($e): string {
     return '<span class="cs-trunc" title="' . $e($name) . '">' . $e($name) . '</span>';
 };
 $load_error = static function (array $result) use ($t, $e): string {
-    return '<p class="cs-error">' . $e($t['error_load']) . ' <code>' . $e($result['error']) . '</code></p>';
+    return '<p class="cs-empty">' . $e($t['error_load']) . ' <code>' . $e($result['error']) . '</code></p>';
+};
+$tag = static function (string $label, string $class = '') use ($e): string {
+    return '<span class="cs-tag' . ($class !== '' ? ' ' . $class : '') . '">' . $e($label) . '</span>';
 };
 ?>
-<style>
-  .cs-admin { --cs-accent: #5b3ec8; --cs-border: #dce3e9; --cs-muted: #657482; max-width: 1100px; color: #263746; font: inherit; }
-  .cs-admin * { box-sizing: border-box; }
-  .cs-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 20px 22px; border: 1px solid var(--cs-border); border-top: 3px solid var(--cs-accent); background: #fff; }
-  .cs-eyebrow { margin: 0 0 6px; color: var(--cs-accent); font-size: 11px; font-weight: 700; letter-spacing: 1px; text-transform: uppercase; }
-  .cs-admin h2 { margin: 0; font-size: 21px; font-weight: 600; }
-  .cs-intro { margin: 8px 0 0; color: var(--cs-muted); line-height: 1.55; }
-  .cs-refresh { white-space: nowrap; }
-  .cs-refresh small { display: block; margin-top: 6px; color: var(--cs-muted); text-align: right; }
-  .cs-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-top: 18px; }
-  .cs-card { padding: 14px 16px; border: 1px solid var(--cs-border); background: #fff; }
-  .cs-card__label { margin: 0 0 6px; color: var(--cs-muted); font-size: 12px; }
-  .cs-card__value { margin: 0; font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; }
-  .cs-section { margin-top: 18px; border: 1px solid var(--cs-border); background: #fff; }
-  .cs-section__head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 11px 16px; border-bottom: 1px solid var(--cs-border); }
-  .cs-section h3 { margin: 0; font-size: 14px; font-weight: 600; }
-  .cs-filter { width: 220px; max-width: 100%; padding: 5px 8px; border: 1px solid var(--cs-border); border-radius: 3px; font: inherit; }
-  .cs-note { margin: 0; padding: 10px 16px; color: var(--cs-muted); font-size: 12px; border-bottom: 1px solid #edf0f3; }
-  .cs-empty, .cs-error { margin: 0; padding: 14px 16px; line-height: 1.5; }
-  .cs-empty { color: var(--cs-muted); }
-  .cs-error { color: #a3322d; }
-  .cs-scroll { overflow-x: auto; }
-  .cs-table { width: 100%; border-collapse: collapse; }
-  .cs-table th { padding: 9px 16px; border-bottom: 1px solid var(--cs-border); color: #526372; font-size: 12px; font-weight: 600; text-align: left; white-space: nowrap; }
-  .cs-table td { padding: 9px 16px; border-bottom: 1px solid #edf0f3; vertical-align: top; }
-  .cs-table tr:last-child td { border-bottom: 0; }
-  .cs-table .cs-num { text-align: right; font-variant-numeric: tabular-nums; }
-  .cs-table code, .cs-error code, .cs-intro code { color: #34495a; font-size: 12px; overflow-wrap: anywhere; }
-  .cs-table td.cs-ip code { white-space: nowrap; overflow-wrap: normal; }
-  .cs-trunc { display: inline-block; max-width: 14em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
-  .cs-muted { color: var(--cs-muted); }
-  .cs-badge { display: inline-flex; align-items: center; gap: 6px; padding: 2px 7px; border: 1px solid; border-radius: 3px; font-size: 12px; font-weight: 600; white-space: nowrap; }
-  .cs-dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
-  .cs-badge--up { border-color: #b8ddc5; background: #eff8f1; color: #247443; }
-  .cs-badge--warn { border-color: #ecd9a8; background: #fdf8ea; color: #8a6413; }
-  .cs-badge--down { border-color: #e8c1bf; background: #fff3f2; color: #a3322d; }
-  .cs-badge--unknown { border-color: #dce3e9; background: #f5f7f9; color: #657482; }
-  .cs-tag { display: inline-block; margin-left: 6px; padding: 0 5px; border-radius: 3px; background: #f0ecfb; color: var(--cs-accent); font-size: 11px; }
-  .cs-services { display: flex; flex-wrap: wrap; gap: 10px 28px; margin: 0; padding: 13px 16px; }
-  .cs-services span.cs-name { margin-right: 8px; font-weight: 600; }
-  .cs-setup pre { margin: 0 16px 16px; padding: 10px 12px; background: #f5f7f9; overflow-x: auto; }
-  @media (max-width: 600px) {
-    .cs-header { flex-direction: column; padding: 17px; }
-    .cs-refresh small { text-align: left; }
-    .cs-section__head { flex-direction: column; align-items: stretch; }
-    .cs-filter { width: 100%; }
-  }
-</style>
-<div class="cs-admin">
-  <header class="cs-header">
-    <div>
-      <p class="cs-eyebrow">DirectAdmin plugin &middot; <?= $e(php_uname('n')) ?></p>
-      <h2><?= $e($t['title']) ?></h2>
-      <?php if ($status['setup_error'] === null): ?>
-        <?php if ($status['is_lapi']): ?>
-          <p class="cs-intro"><?= $e($t['intro_lapi']) ?></p>
-        <?php else: ?>
-          <p class="cs-intro"><?= $e($t['intro_agent']) ?> <code><?= $e($status['info']['url'] ?? '') ?></code></p>
-        <?php endif; ?>
-      <?php endif; ?>
-    </div>
-    <div class="cs-refresh">
-      <form method="get"><button type="submit"><?= $e($t['refresh']) ?></button></form>
-      <small><?= $e($t['updated']) ?> <?= $e(date('H:i:s', $now)) ?></small>
-    </div>
-  </header>
-
-<?php if ($status['setup_error'] !== null): ?>
-  <section class="cs-section cs-setup">
-    <div class="cs-section__head"><h3><?= $e($t['setup_title']) ?></h3></div>
-    <p class="cs-error"><code><?= $e($status['setup_error']) ?></code></p>
-    <p class="cs-empty"><?= $e($t['setup_text']) ?></p>
-    <pre><code>sh /usr/local/directadmin/plugins/crowdsec_da/scripts/install.sh</code></pre>
-  </section>
-<?php else:
-    $decision_rows = $status['decisions']['ok'] ? crowdsec_decision_rows($status['decisions']['data']) : array();
-    $alert_rows = $status['alerts']['ok'] ? crowdsec_alert_rows($status['alerts']['data']) : array();
-    $machine_rows = $status['is_lapi'] && $status['machines']['ok'] ? crowdsec_machine_rows($status['machines']['data']) : array();
-    $bouncer_rows = $status['is_lapi'] && $status['bouncers']['ok'] ? crowdsec_bouncer_rows($status['bouncers']['data']) : array();
-    $active_bans = count(array_filter($decision_rows, static function (array $r): bool { return !$r['simulated']; }));
-?>
-  <div class="cs-summary">
-    <div class="cs-card"><p class="cs-card__label"><?= $e($t['summary_bans']) ?></p><p class="cs-card__value"><?= $status['decisions']['ok'] ? $active_bans : '?' ?></p></div>
-    <div class="cs-card"><p class="cs-card__label"><?= $e($t['summary_alerts']) ?></p><p class="cs-card__value"><?= $status['alerts']['ok'] ? count($alert_rows) : '?' ?></p></div>
-    <?php if ($status['is_lapi']): ?>
-      <div class="cs-card"><p class="cs-card__label"><?= $e($t['summary_machines']) ?></p><p class="cs-card__value"><?= $status['machines']['ok'] ? count($machine_rows) : '?' ?></p></div>
-      <div class="cs-card"><p class="cs-card__label"><?= $e($t['summary_bouncers']) ?></p><p class="cs-card__value"><?= $status['bouncers']['ok'] ? count($bouncer_rows) : '?' ?></p></div>
-    <?php endif; ?>
+<?php require __DIR__ . '/../theme.php'; ?>
+<div class="cs-page cs-admin">
+  <div class="cs-titlebar">
+    <h2><?= $e($t['title']) ?> <small><?= $e(php_uname('n')) ?></small></h2>
+    <form method="get" class="cs-inline">
+      <input type="hidden" name="tab" value="<?= $e($tab) ?>" data-tab-field>
+      <button type="submit" class="cs-btn cs-light"><?= $e($t['refresh']) ?></button>
+      <span class="cs-muted"><?= $e($t['updated']) ?> <?= $e(date('H:i:s', $now)) ?></span>
+    </form>
   </div>
 
-  <section class="cs-section">
-    <div class="cs-section__head"><h3><?= $e($t['services']) ?></h3></div>
-    <p class="cs-services">
-      <?php foreach ($status['services'] as $unit => $state): ?>
-        <span><span class="cs-name"><?= $e($unit) ?></span><?= $service_badge($state) ?></span>
-      <?php endforeach; ?>
-      <?php if (($status['info']['version'] ?? '') !== ''): ?>
-        <span><span class="cs-name"><?= $e($t['version']) ?></span><code><?= $e($status['info']['version']) ?></code></span>
-      <?php endif; ?>
-    </p>
-    <?php if ($status['info_error'] !== ''): ?>
-      <p class="cs-error"><?= $e($t['error_load']) ?> <code><?= $e($status['info_error']) ?></code></p>
-    <?php endif; ?>
-  </section>
+<?php if (!$ready): ?>
+  <h3><?= $e($t['setup_title']) ?></h3>
+  <p><span class="cs-badge cs-fail"><?= $e($status['setup_error']) ?></span></p>
+  <p><?= $e($t['setup_text']) ?></p>
+  <pre><code>sh /usr/local/directadmin/plugins/crowdsec_da/scripts/install.sh</code></pre>
+</div>
+<?php return; endif; ?>
+<?php
+$decision_rows = $status['decisions']['ok'] ? crowdsec_decision_rows($status['decisions']['data']) : array();
+$alert_rows = $status['alerts']['ok'] ? crowdsec_alert_rows($status['alerts']['data']) : array();
+$machine_rows = $status['is_lapi'] && $status['machines']['ok'] ? crowdsec_machine_rows($status['machines']['data']) : array();
+$bouncer_rows = $status['is_lapi'] && $status['bouncers']['ok'] ? crowdsec_bouncer_rows($status['bouncers']['data']) : array();
+$allow_rows = $status['is_lapi'] && $status['allowlist']['ok'] ? $status['allowlist']['data'] : array();
+$hub_groups = $status['hub']['ok'] ? crowdsec_hub_rows($status['hub']['data'], $status['simulation']) : array();
+$active_bans = count(array_filter($decision_rows, static function (array $r): bool { return !$r['simulated']; }));
+$counts = array(
+    'bans' => $status['decisions']['ok'] ? $active_bans : null,
+    'allowlist' => $status['is_lapi'] && $status['allowlist']['ok'] ? count($allow_rows) : null,
+    'rules' => $status['hub']['ok'] ? count($hub_groups['scenarios'] ?? array()) : null,
+);
+?>
+  <p><?= $status['is_lapi'] ? $e($t['intro_lapi']) : $e($t['intro_agent']) . ' <code>' . $e($status['info']['url'] ?? '') . '</code>' ?></p>
 
-  <?php if ($status['is_lapi']): ?>
-  <section class="cs-section">
-    <div class="cs-section__head"><h3><?= $e($t['machines']) ?></h3></div>
-    <?php if (!$status['machines']['ok']): ?>
-      <?= $load_error($status['machines']) ?>
-    <?php elseif (!$machine_rows): ?>
-      <p class="cs-empty"><?= $e($t['none_machines']) ?></p>
-    <?php else: ?>
-      <div class="cs-scroll"><table class="cs-table">
-        <thead><tr><th><?= $e($t['col_name']) ?></th><th><?= $e($t['col_ip']) ?></th><th><?= $e($t['col_status']) ?></th><th><?= $e($t['col_seen']) ?></th><th><?= $e($t['col_version']) ?></th></tr></thead>
-        <tbody>
-        <?php foreach ($machine_rows as $m): $fresh = crowdsec_freshness($m['seen'], $now); ?>
-          <tr>
-            <td><?= $e($m['name']) ?></td>
-            <td class="cs-ip"><code><?= $e($m['ip']) ?></code></td>
-            <td><?= $m['validated'] ? $badge($fresh, $t['fresh_' . $fresh]) : $badge('warn', $t['not_validated']) ?></td>
-            <td><?= $seen($m['seen']) ?></td>
-            <td class="cs-muted"><?= $e($m['version']) ?></td>
-          </tr>
-        <?php endforeach; ?>
-        </tbody>
-      </table></div>
-    <?php endif; ?>
-  </section>
-
-  <section class="cs-section">
-    <div class="cs-section__head"><h3><?= $e($t['bouncers']) ?></h3></div>
-    <?php if (!$status['bouncers']['ok']): ?>
-      <?= $load_error($status['bouncers']) ?>
-    <?php elseif (!$bouncer_rows): ?>
-      <p class="cs-empty"><?= $e($t['none_bouncers']) ?></p>
-    <?php else: ?>
-      <div class="cs-scroll"><table class="cs-table">
-        <thead><tr><th><?= $e($t['col_name']) ?></th><th><?= $e($t['col_ip']) ?></th><th><?= $e($t['col_status']) ?></th><th><?= $e($t['col_seen']) ?></th><th><?= $e($t['col_type']) ?></th></tr></thead>
-        <tbody>
-        <?php foreach ($bouncer_rows as $b): $fresh = crowdsec_freshness($b['seen'], $now); ?>
-          <tr>
-            <td><?= $e($b['name']) ?></td>
-            <td class="cs-ip"><code><?= $e($b['ip']) ?></code></td>
-            <td><?= $b['revoked'] ? $badge('down', $t['revoked']) : $badge($fresh, $t['fresh_' . $fresh]) ?></td>
-            <td><?= $seen($b['seen']) ?></td>
-            <td class="cs-muted"><?= $e($b['type']) ?></td>
-          </tr>
-        <?php endforeach; ?>
-        </tbody>
-      </table></div>
-    <?php endif; ?>
-  </section>
-  <?php endif; ?>
-
-  <section class="cs-section">
-    <div class="cs-section__head">
-      <h3><?= $e($t['decisions']) ?></h3>
-      <?php if ($decision_rows): ?><input type="search" class="cs-filter" data-filter="cs-decisions" placeholder="<?= $e($t['filter']) ?>" aria-label="<?= $e($t['filter']) ?>"><?php endif; ?>
-    </div>
-    <p class="cs-note"><?= $e($t['note_decisions']) ?></p>
-    <?php if (!$status['decisions']['ok']): ?>
-      <?= $load_error($status['decisions']) ?>
-    <?php elseif (!$decision_rows): ?>
-      <p class="cs-empty"><?= $e($t['none_decisions']) ?></p>
-    <?php else: ?>
-      <div class="cs-scroll"><table class="cs-table" id="cs-decisions">
-        <thead><tr><th><?= $e($t['col_value']) ?></th><th><?= $e($t['col_reason']) ?></th><th><?= $e($t['col_country']) ?></th><th><?= $e($t['col_machine']) ?></th><th><?= $e($t['col_origin']) ?></th><th class="cs-num"><?= $e($t['col_remaining']) ?></th></tr></thead>
-        <tbody>
-        <?php foreach ($decision_rows as $d): ?>
-          <tr>
-            <td class="cs-ip"><code><?= $e($d['value']) ?></code><?php if ($d['type'] !== 'ban'): ?><span class="cs-tag"><?= $e($d['type']) ?></span><?php endif; ?><?php if ($d['simulated']): ?><span class="cs-tag"><?= $e($t['simulated']) ?></span><?php endif; ?></td>
-            <td><?= $e($d['scenario']) ?></td>
-            <td><span title="<?= $e($d['as']) ?>"><?= $e($d['country']) ?></span></td>
-            <td class="cs-muted"><?= $machine_name($d['machine']) ?></td>
-            <td class="cs-muted"><?= $e($d['origin']) ?></td>
-            <td class="cs-num"><?= $e($d['remaining'] === null ? '' : crowdsec_format_seconds($d['remaining'], $t)) ?></td>
-          </tr>
-        <?php endforeach; ?>
-        </tbody>
-      </table></div>
-    <?php endif; ?>
-  </section>
-
-  <section class="cs-section">
-    <div class="cs-section__head">
-      <h3><?= $e($t['alerts']) ?></h3>
-      <?php if ($alert_rows): ?><input type="search" class="cs-filter" data-filter="cs-alerts" placeholder="<?= $e($t['filter']) ?>" aria-label="<?= $e($t['filter']) ?>"><?php endif; ?>
-    </div>
-    <?php if (!$status['alerts']['ok']): ?>
-      <?= $load_error($status['alerts']) ?>
-    <?php elseif (!$alert_rows): ?>
-      <p class="cs-empty"><?= $e($t['none_alerts']) ?></p>
-    <?php else: ?>
-      <div class="cs-scroll"><table class="cs-table" id="cs-alerts">
-        <thead><tr><th><?= $e($t['col_time']) ?></th><th><?= $e($t['col_value']) ?></th><th><?= $e($t['col_reason']) ?></th><th><?= $e($t['col_country']) ?></th><th><?= $e($t['col_machine']) ?></th><th class="cs-num"><?= $e($t['col_events']) ?></th><th class="cs-num"><?= $e($t['col_bans']) ?></th></tr></thead>
-        <tbody>
-        <?php foreach ($alert_rows as $a): ?>
-          <tr>
-            <td style="white-space:nowrap"><?= $seen($a['created']) ?></td>
-            <td class="cs-ip"><code><?= $e($a['value']) ?></code></td>
-            <td><?= $e($a['scenario']) ?><?php if ($a['simulated']): ?><span class="cs-tag"><?= $e($t['simulated']) ?></span><?php endif; ?></td>
-            <td><?= $e($a['country']) ?></td>
-            <td class="cs-muted"><?= $machine_name($a['machine']) ?></td>
-            <td class="cs-num"><?= (int) $a['events'] ?></td>
-            <td class="cs-num"><?= (int) $a['decisions'] ?></td>
-          </tr>
-        <?php endforeach; ?>
-        </tbody>
-      </table></div>
-    <?php endif; ?>
-  </section>
+<?php if ($notice !== null): ?>
+  <div class="cs-notice <?= $notice['ok'] ? 'cs-good' : 'cs-bad' ?>" role="status">
+    <?= $e($t[$notice['text']]) ?><?php if ($notice['detail'] !== ''): ?> <code><?= $e($notice['detail']) ?></code><?php endif; ?>
+  </div>
 <?php endif; ?>
+
+  <div class="cs-tabs" role="tablist">
+<?php foreach ($tabs as $id => $label): ?>
+    <button type="button" class="cs-tab" role="tab" id="cs-tab-<?= $id ?>" aria-controls="cs-panel-<?= $id ?>" aria-selected="<?= $id === $tab ? 'true' : 'false' ?>" data-tab="<?= $id ?>">
+      <?= $e($t[$label]) ?><?php if (isset($counts[$id])): ?><span class="cs-count"><?= (int) $counts[$id] ?></span><?php endif; ?>
+    </button>
+<?php endforeach; ?>
+  </div>
+
+  <!-- ===== Overview ===== -->
+  <section class="cs-panel" id="cs-panel-overview" role="tabpanel" aria-labelledby="cs-tab-overview"<?= $tab === 'overview' ? '' : ' hidden' ?>>
+    <div class="cs-summary">
+      <div class="cs-card"><span><?= $e($t['summary_bans']) ?></span><strong><?= $counts['bans'] ?? '?' ?></strong></div>
+      <div class="cs-card"><span><?= $e($t['summary_alerts']) ?></span><strong><?= $status['alerts']['ok'] ? count($alert_rows) : '?' ?></strong></div>
+<?php if ($status['is_lapi']): ?>
+      <div class="cs-card"><span><?= $e($t['summary_machines']) ?></span><strong><?= $status['machines']['ok'] ? count($machine_rows) : '?' ?></strong></div>
+      <div class="cs-card"><span><?= $e($t['summary_bouncers']) ?></span><strong><?= $status['bouncers']['ok'] ? count($bouncer_rows) : '?' ?></strong></div>
+      <div class="cs-card"><span><?= $e($t['summary_allowlist']) ?></span><strong><?= $counts['allowlist'] ?? '?' ?></strong></div>
+<?php endif; ?>
+      <div class="cs-card"><span><?= $e($t['summary_scenarios']) ?></span><strong><?= $counts['rules'] ?? '?' ?></strong></div>
+    </div>
+
+    <h3><?= $e($t['services']) ?></h3>
+    <div class="cs-status">
+      <span class="cs-svcs">
+<?php foreach ($status['services'] as $unit => $state): ?>
+        <span class="cs-svc"><strong><?= $e($unit) ?></strong><?= $service_badge($state) ?></span>
+<?php endforeach; ?>
+      </span>
+<?php if (($status['info']['version'] ?? '') !== ''): ?>
+      <span class="cs-probe"><span><?= $e($t['version']) ?></span><code><?= $e($status['info']['version']) ?></code></span>
+<?php endif; ?>
+    </div>
+<?php if ($status['info_error'] !== ''): ?>
+    <p class="cs-empty"><?= $e($t['error_load']) ?> <code><?= $e($status['info_error']) ?></code></p>
+<?php endif; ?>
+
+<?php if ($status['is_lapi']): ?>
+    <h3><?= $e($t['machines']) ?></h3>
+<?php if (!$status['machines']['ok']): ?>
+    <?= $load_error($status['machines']) ?>
+<?php elseif (!$machine_rows): ?>
+    <p class="cs-empty"><?= $e($t['none_machines']) ?></p>
+<?php else: ?>
+    <div class="cs-scroll"><table class="cs-data">
+      <thead><tr><th><?= $e($t['col_name']) ?></th><th><?= $e($t['col_ip']) ?></th><th><?= $e($t['col_status']) ?></th><th><?= $e($t['col_seen']) ?></th><th><?= $e($t['col_version']) ?></th></tr></thead>
+      <tbody>
+<?php foreach ($machine_rows as $m): $fresh = crowdsec_freshness($m['seen'], $now); ?>
+        <tr>
+          <td><?= $e($m['name']) ?></td>
+          <td class="cs-ip"><code><?= $e($m['ip']) ?></code></td>
+          <td><?= $m['validated'] ? $badge($fresh, $t['fresh_' . $fresh]) : $badge('warn', $t['not_validated']) ?></td>
+          <td><?= $seen($m['seen']) ?></td>
+          <td class="cs-muted"><?= $e($m['version']) ?></td>
+        </tr>
+<?php endforeach; ?>
+      </tbody>
+    </table></div>
+<?php endif; ?>
+
+    <h3><?= $e($t['bouncers']) ?></h3>
+<?php if (!$status['bouncers']['ok']): ?>
+    <?= $load_error($status['bouncers']) ?>
+<?php elseif (!$bouncer_rows): ?>
+    <p class="cs-empty"><?= $e($t['none_bouncers']) ?></p>
+<?php else: ?>
+    <div class="cs-scroll"><table class="cs-data">
+      <thead><tr><th><?= $e($t['col_name']) ?></th><th><?= $e($t['col_ip']) ?></th><th><?= $e($t['col_status']) ?></th><th><?= $e($t['col_seen']) ?></th><th><?= $e($t['col_type']) ?></th></tr></thead>
+      <tbody>
+<?php foreach ($bouncer_rows as $b): $fresh = crowdsec_freshness($b['seen'], $now); ?>
+        <tr>
+          <td><?= $e($b['name']) ?></td>
+          <td class="cs-ip"><code><?= $e($b['ip']) ?></code></td>
+          <td><?= $b['revoked'] ? $badge('down', $t['revoked']) : $badge($fresh, $t['fresh_' . $fresh]) ?></td>
+          <td><?= $seen($b['seen']) ?></td>
+          <td class="cs-muted"><?= $e($b['type']) ?></td>
+        </tr>
+<?php endforeach; ?>
+      </tbody>
+    </table></div>
+<?php endif; ?>
+<?php endif; ?>
+  </section>
+
+  <!-- ===== Bans & alerts ===== -->
+  <section class="cs-panel" id="cs-panel-bans" role="tabpanel" aria-labelledby="cs-tab-bans"<?= $tab === 'bans' ? '' : ' hidden' ?>>
+    <div class="cs-head">
+      <h3><?= $e($t['decisions']) ?></h3>
+<?php if ($decision_rows): ?>
+      <input type="search" class="cs-filter" data-filter="cs-decisions" placeholder="<?= $e($t['filter']) ?>" aria-label="<?= $e($t['filter']) ?>">
+<?php endif; ?>
+    </div>
+    <p class="cs-muted"><?= $e($t['note_decisions']) ?></p>
+<?php if (!$status['decisions']['ok']): ?>
+    <?= $load_error($status['decisions']) ?>
+<?php elseif (!$decision_rows): ?>
+    <p class="cs-empty"><?= $e($t['none_decisions']) ?></p>
+<?php else: ?>
+    <div class="cs-scroll"><table class="cs-data" id="cs-decisions">
+      <thead><tr><th><?= $e($t['col_value']) ?></th><th><?= $e($t['col_reason']) ?></th><th><?= $e($t['col_country']) ?></th><th><?= $e($t['col_machine']) ?></th><th><?= $e($t['col_origin']) ?></th><th class="cs-num"><?= $e($t['col_remaining']) ?></th></tr></thead>
+      <tbody>
+<?php foreach ($decision_rows as $d): ?>
+        <tr>
+          <td class="cs-ip"><code><?= $e($d['value']) ?></code><?= $d['type'] !== 'ban' ? $tag($d['type']) : '' ?><?= $d['simulated'] ? $tag($t['simulated'], 'cs-sim') : '' ?></td>
+          <td><?= $e($d['scenario']) ?></td>
+          <td><span title="<?= $e($d['as']) ?>"><?= $e($d['country']) ?></span></td>
+          <td class="cs-muted"><?= $machine_name($d['machine']) ?></td>
+          <td class="cs-muted"><?= $e($d['origin']) ?></td>
+          <td class="cs-num"><?= $e($d['remaining'] === null ? '' : crowdsec_format_seconds($d['remaining'], $t)) ?></td>
+        </tr>
+<?php endforeach; ?>
+      </tbody>
+    </table></div>
+<?php endif; ?>
+
+    <div class="cs-head">
+      <h3><?= $e($t['alerts']) ?></h3>
+<?php if ($alert_rows): ?>
+      <input type="search" class="cs-filter" data-filter="cs-alerts" placeholder="<?= $e($t['filter']) ?>" aria-label="<?= $e($t['filter']) ?>">
+<?php endif; ?>
+    </div>
+<?php if (!$status['alerts']['ok']): ?>
+    <?= $load_error($status['alerts']) ?>
+<?php elseif (!$alert_rows): ?>
+    <p class="cs-empty"><?= $e($t['none_alerts']) ?></p>
+<?php else: ?>
+    <div class="cs-scroll"><table class="cs-data" id="cs-alerts">
+      <thead><tr><th><?= $e($t['col_time']) ?></th><th><?= $e($t['col_value']) ?></th><th><?= $e($t['col_reason']) ?></th><th><?= $e($t['col_country']) ?></th><th><?= $e($t['col_machine']) ?></th><th class="cs-num"><?= $e($t['col_events']) ?></th><th class="cs-num"><?= $e($t['col_bans']) ?></th></tr></thead>
+      <tbody>
+<?php foreach ($alert_rows as $a): ?>
+        <tr>
+          <td class="cs-num" style="text-align:left"><?= $seen($a['created']) ?></td>
+          <td class="cs-ip"><code><?= $e($a['value']) ?></code></td>
+          <td><?= $e($a['scenario']) ?><?= $a['simulated'] ? $tag($t['simulated'], 'cs-sim') : '' ?></td>
+          <td><?= $e($a['country']) ?></td>
+          <td class="cs-muted"><?= $machine_name($a['machine']) ?></td>
+          <td class="cs-num"><?= (int) $a['events'] ?></td>
+          <td class="cs-num"><?= (int) $a['decisions'] ?></td>
+        </tr>
+<?php endforeach; ?>
+      </tbody>
+    </table></div>
+<?php endif; ?>
+  </section>
+
+  <!-- ===== Allowlist ===== -->
+  <section class="cs-panel" id="cs-panel-allowlist" role="tabpanel" aria-labelledby="cs-tab-allowlist"<?= $tab === 'allowlist' ? '' : ' hidden' ?>>
+<?php if (!$status['is_lapi']): ?>
+    <p><?= $e($t['allow_agent']) ?> <code><?= $e($status['info']['url'] ?? '') ?></code></p>
+<?php else: ?>
+    <p><?= $e($t['allow_intro']) ?></p>
+    <form method="post" class="cs-allow">
+      <input type="hidden" name="action" value="allow_add">
+      <input type="hidden" name="tab" value="allowlist">
+      <input type="hidden" name="token" value="<?= $e($token) ?>">
+      <div>
+        <label for="cs-target"><?= $e($t['allow_target']) ?></label>
+        <input id="cs-target" name="target" required maxlength="49" placeholder="<?= $e($t['allow_target_ph']) ?>" autocomplete="off" spellcheck="false">
+      </div>
+      <div>
+        <label for="cs-hours"><?= $e($t['allow_hours']) ?></label>
+        <select id="cs-hours" name="hours">
+<?php foreach (CROWDSEC_DA_ALLOW_HOURS as $hours): ?>
+          <option value="<?= $hours ?>"><?= $e($t[$hours === 0 ? 'allow_forever' : 'allow_' . $hours]) ?></option>
+<?php endforeach; ?>
+        </select>
+      </div>
+      <div>
+        <label for="cs-comment"><?= $e($t['allow_comment']) ?></label>
+        <input id="cs-comment" name="comment" maxlength="100" placeholder="<?= $e($t['allow_comment_ph']) ?>">
+      </div>
+      <button type="submit" class="cs-btn"><?= $e($t['allow_add']) ?></button>
+    </form>
+<?php if ($my_ip !== ''): ?>
+    <p class="cs-myip"><?= $e($t['allow_myip']) ?> <code><?= $e($my_ip) ?></code> &ndash; <button type="button" class="cs-link" data-fill="<?= $e($my_ip) ?>"><?= $e($t['allow_use_myip']) ?></button></p>
+<?php endif; ?>
+
+    <div class="cs-head">
+      <h3><?= $e($t['tab_allowlist']) ?></h3>
+<?php if ($allow_rows): ?>
+      <input type="search" class="cs-filter" data-filter="cs-allowlist" placeholder="<?= $e($t['filter']) ?>" aria-label="<?= $e($t['filter']) ?>">
+<?php endif; ?>
+    </div>
+<?php if (!$status['allowlist']['ok']): ?>
+    <?= $load_error($status['allowlist']) ?>
+<?php elseif (!$allow_rows): ?>
+    <p class="cs-empty"><?= $e($t['allow_none']) ?></p>
+<?php else: ?>
+    <div class="cs-scroll"><table class="cs-data" id="cs-allowlist">
+      <thead><tr><th><?= $e($t['col_value']) ?></th><th><?= $e($t['col_comment']) ?></th><th><?= $e($t['col_list']) ?></th><th><?= $e($t['col_added']) ?></th><th><?= $e($t['col_expires']) ?></th><th></th></tr></thead>
+      <tbody>
+<?php foreach ($allow_rows as $a): ?>
+        <tr>
+          <td class="cs-ip"><code><?= $e($a['value']) ?></code></td>
+          <td><?= $e($a['comment']) ?></td>
+          <td class="cs-muted"><?= $e($a['list']) ?><?= $a['managed'] ? $tag($t['allow_console']) : '' ?></td>
+          <td><?= $seen($a['created']) ?></td>
+          <td><?= $a['expires'] === null ? $e($t['allow_never']) : $e(crowdsec_format_seconds($a['expires'] - $now, $t)) ?></td>
+          <td class="cs-act">
+<?php if (!$a['managed']): ?>
+            <form method="post" class="cs-inline" data-confirm="<?= $e(sprintf($t['allow_confirm'], $a['value'])) ?>">
+              <input type="hidden" name="action" value="allow_remove">
+              <input type="hidden" name="tab" value="allowlist">
+              <input type="hidden" name="token" value="<?= $e($token) ?>">
+              <input type="hidden" name="list" value="<?= $e($a['list']) ?>">
+              <input type="hidden" name="target" value="<?= $e($a['value']) ?>">
+              <button type="submit" class="cs-btn cs-danger"><?= $e($t['allow_remove']) ?></button>
+            </form>
+<?php endif; ?>
+          </td>
+        </tr>
+<?php endforeach; ?>
+      </tbody>
+    </table></div>
+<?php endif; ?>
+<?php endif; ?>
+  </section>
+
+  <!-- ===== Rules ===== -->
+  <section class="cs-panel" id="cs-panel-rules" role="tabpanel" aria-labelledby="cs-tab-rules"<?= $tab === 'rules' ? '' : ' hidden' ?>>
+    <div class="cs-head">
+      <p class="cs-muted" style="margin:0"><?= $e($t['rules_intro']) ?></p>
+<?php if ($hub_groups): ?>
+      <input type="search" class="cs-filter" data-filter-all="cs-rules" placeholder="<?= $e($t['filter']) ?>" aria-label="<?= $e($t['filter']) ?>">
+<?php endif; ?>
+    </div>
+<?php if ($status['simulation']['global']): ?>
+    <p><?= $tag($t['simulated'], 'cs-sim') ?> <?= $e($t['rules_global_sim']) ?></p>
+<?php endif; ?>
+<?php if (!$status['hub']['ok']): ?>
+    <?= $load_error($status['hub']) ?>
+<?php elseif (!$hub_groups): ?>
+    <p class="cs-empty"><?= $e($t['rules_none']) ?></p>
+<?php else: ?>
+<?php foreach ($hub_groups as $type => $rows): ?>
+    <h3><?= $e($t[CROWDSEC_DA_HUB_TYPES[$type]]) ?> <span class="cs-count"><?= count($rows) ?></span></h3>
+    <div class="cs-scroll"><table class="cs-data cs-rules">
+      <thead><tr><th><?= $e($t['col_rule']) ?></th><th><?= $e($t['col_version']) ?></th><th><?= $e($t['col_status']) ?></th></tr></thead>
+      <tbody>
+<?php foreach ($rows as $r): ?>
+        <tr>
+          <td><code><?= $e($r['name']) ?></code><?php if ($r['description'] !== ''): ?><span class="cs-desc"><?= $e($r['description']) ?></span><?php endif; ?></td>
+          <td class="cs-muted"><?= $e($r['version']) ?></td>
+          <td class="cs-act" style="text-align:left">
+            <?= $r['disabled'] ? $tag($t['rules_disabled'], 'cs-alert') : '' ?>
+            <?= $r['simulated'] ? $tag($t['simulated'], 'cs-sim') : '' ?>
+            <?= $r['tainted'] ? $tag($t['rules_tainted']) : '' ?>
+            <?= $r['local'] ? $tag($t['rules_local']) : '' ?>
+            <?= $r['update'] ? $tag($t['rules_update']) : '' ?>
+          </td>
+        </tr>
+<?php endforeach; ?>
+      </tbody>
+    </table></div>
+<?php endforeach; ?>
+<?php endif; ?>
+  </section>
 </div>
 <script>
-  document.querySelectorAll('.cs-admin .cs-filter').forEach(function (input) {
-    var table = document.getElementById(input.getAttribute('data-filter'));
-    if (!table) { return; }
-    input.addEventListener('input', function () {
-      var needle = input.value.toLowerCase();
-      table.querySelectorAll('tbody tr').forEach(function (row) {
-        row.hidden = needle !== '' && row.textContent.toLowerCase().indexOf(needle) === -1;
+  (function () {
+    var page = document.querySelector('.cs-admin');
+    if (!page) { return; }
+    // Tabs: switch without reloading, remember the tab in the URL hash and
+    // in the refresh form.
+    var tabs = page.querySelectorAll('.cs-tab');
+    function show(id) {
+      Array.prototype.forEach.call(tabs, function (tab) {
+        var on = tab.getAttribute('data-tab') === id;
+        tab.setAttribute('aria-selected', on ? 'true' : 'false');
+        document.getElementById('cs-panel-' + tab.getAttribute('data-tab')).hidden = !on;
+      });
+      Array.prototype.forEach.call(page.querySelectorAll('[data-tab-field]'), function (field) { field.value = id; });
+    }
+    Array.prototype.forEach.call(tabs, function (tab) {
+      tab.addEventListener('click', function () {
+        show(tab.getAttribute('data-tab'));
+        try { history.replaceState(null, '', '#' + tab.getAttribute('data-tab')); } catch (e) {}
       });
     });
-  });
+    function fromHash() {
+      var hash = location.hash.replace('#', '');
+      if (hash && document.getElementById('cs-panel-' + hash)) { show(hash); }
+    }
+    // After a change the server already opened the right tab.
+    if (!page.querySelector('.cs-notice')) { fromHash(); }
+    window.addEventListener('hashchange', fromHash);
+
+    // Filter boxes: one table, or every table of a kind.
+    Array.prototype.forEach.call(page.querySelectorAll('.cs-filter'), function (input) {
+      var one = input.getAttribute('data-filter');
+      var tables = one ? [document.getElementById(one)] : page.querySelectorAll('table.' + input.getAttribute('data-filter-all'));
+      input.addEventListener('input', function () {
+        var needle = input.value.toLowerCase();
+        Array.prototype.forEach.call(tables, function (table) {
+          if (!table) { return; }
+          Array.prototype.forEach.call(table.querySelectorAll('tbody tr'), function (row) {
+            row.hidden = needle !== '' && row.textContent.toLowerCase().indexOf(needle) === -1;
+          });
+        });
+      });
+    });
+
+    Array.prototype.forEach.call(page.querySelectorAll('form[data-confirm]'), function (form) {
+      form.addEventListener('submit', function (event) {
+        if (!window.confirm(form.getAttribute('data-confirm'))) { event.preventDefault(); }
+      });
+    });
+    Array.prototype.forEach.call(page.querySelectorAll('[data-fill]'), function (button) {
+      button.addEventListener('click', function () {
+        var field = document.getElementById('cs-target');
+        field.value = button.getAttribute('data-fill');
+        field.focus();
+      });
+    });
+  }());
 </script>

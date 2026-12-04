@@ -7,12 +7,12 @@ const CROWDSEC_DA_HELPER = '/usr/local/sbin/crowdsec-da-helper';
 // Tests define their own crowdsec_run() before including this file.
 if (!function_exists('crowdsec_run')) {
     /**
-     * Runs one helper subcommand as root.
+     * Runs one helper subcommand (with its arguments) as root.
      * Returns array(exit code, stdout, stderr).
      */
-    function crowdsec_run(string $command): array
+    function crowdsec_run(string ...$args): array
     {
-        $argv = array('sudo', '-n', CROWDSEC_DA_HELPER, $command);
+        $argv = array_merge(array('sudo', '-n', CROWDSEC_DA_HELPER), $args);
         if (function_exists('proc_open')) {
             $proc = @proc_open($argv, array(1 => array('pipe', 'w'), 2 => array('pipe', 'w')), $pipes);
             if (is_resource($proc)) {
@@ -46,9 +46,9 @@ function crowdsec_init_timezone(): void
 }
 
 /** Returns array('ok' => bool, 'data' => array, 'error' => string). */
-function crowdsec_json(string $command): array
+function crowdsec_json(string ...$args): array
 {
-    list($rc, $out, $err) = crowdsec_run($command);
+    list($rc, $out, $err) = crowdsec_run(...$args);
     if ($rc !== 0) {
         return array('ok' => false, 'data' => array(), 'error' => trim($err !== '' ? $err : $out));
     }
@@ -240,6 +240,187 @@ function crowdsec_alert_rows(array $alerts): array
     return $rows;
 }
 
+/**
+ * Reads simulation.yaml: either everything is simulated except the
+ * exclusions, or nothing is except the exclusions.
+ */
+function crowdsec_simulation(string $yaml): array
+{
+    $global = (bool) preg_match('/^simulation:\s*["\']?true/mi', $yaml);
+    $names = array();
+    if (preg_match('/^exclusions:\s*\n((?:[ \t]*(?:-.*)?\n?)*)/m', $yaml, $m)) {
+        preg_match_all('/^[ \t]*-[ \t]*["\']?([^"\'\s#]+)/m', $m[1], $items);
+        $names = $items[1];
+    }
+    return array('global' => $global, 'exclusions' => $names);
+}
+
+function crowdsec_is_simulated(string $scenario, array $simulation): bool
+{
+    $listed = in_array($scenario, $simulation['exclusions'], true);
+    return $simulation['global'] ? !$listed : $listed;
+}
+
+/** Hub item types in display order => lang key. */
+const CROWDSEC_DA_HUB_TYPES = array(
+    'collections' => 'rules_collections',
+    'scenarios' => 'rules_scenarios',
+    'parsers' => 'rules_parsers',
+    'postoverflows' => 'rules_postoverflows',
+    'appsec-rules' => 'rules_appsec_rules',
+    'appsec-configs' => 'rules_appsec_configs',
+    'contexts' => 'rules_contexts',
+);
+
+/** Groups `cscli hub list -o json` by type; scenarios get a simulation flag. */
+function crowdsec_hub_rows(array $hub, array $simulation): array
+{
+    $groups = array();
+    foreach (CROWDSEC_DA_HUB_TYPES as $type => $label) {
+        if (!is_array($hub[$type] ?? null)) {
+            continue;
+        }
+        $rows = array();
+        foreach ($hub[$type] as $item) {
+            if (!is_array($item)) {
+                continue;
+            }
+            $name = (string) crowdsec_pick($item, array('name'));
+            $state = strtolower((string) crowdsec_pick($item, array('status')));
+            $rows[] = array(
+                'name' => $name,
+                'version' => (string) crowdsec_pick($item, array('local_version', 'version')),
+                'description' => (string) crowdsec_pick($item, array('description')),
+                'tainted' => strpos($state, 'tainted') !== false,
+                'local' => strpos($state, 'local') !== false,
+                'update' => strpos($state, 'update') !== false || strpos($state, 'outdated') !== false,
+                'disabled' => $state !== '' && strpos($state, 'enabled') === false,
+                'simulated' => $type === 'scenarios' && crowdsec_is_simulated($name, $simulation),
+            );
+        }
+        usort($rows, static function (array $a, array $b): int {
+            return strcmp($a['name'], $b['name']);
+        });
+        if ($rows) {
+            $groups[$type] = $rows;
+        }
+    }
+    return $groups;
+}
+
+/** Entries of every allowlist, newest first. Returns the same shape as crowdsec_json(). */
+function crowdsec_allowlist_rows(): array
+{
+    $lists = crowdsec_json('allowlists');
+    if (!$lists['ok']) {
+        return $lists;
+    }
+    $rows = array();
+    foreach ($lists['data'] as $list) {
+        if (!is_array($list)) {
+            continue;
+        }
+        $name = (string) crowdsec_pick($list, array('name'));
+        $items = $list['items'] ?? null;
+        if (!is_array($items) && $name !== '') {
+            $detail = crowdsec_json('allowlist', $name);
+            if (!$detail['ok']) {
+                return $detail;
+            }
+            $items = isset($detail['data']['items']) ? $detail['data']['items'] : (array_key_exists(0, $detail['data']) ? $detail['data'] : array());
+        }
+        foreach ((array) $items as $item) {
+            if (!is_array($item)) {
+                continue;
+            }
+            $rows[] = array(
+                'list' => $name,
+                'managed' => (bool) crowdsec_pick($list, array('console_managed', 'consoleManaged'), false),
+                'value' => (string) crowdsec_pick($item, array('value', 'ip', 'range')),
+                'comment' => (string) crowdsec_pick($item, array('description', 'comment')),
+                'expires' => crowdsec_time(crowdsec_pick($item, array('expiration', 'expires_at'))),
+                'created' => crowdsec_time(crowdsec_pick($item, array('created_at'))),
+            );
+        }
+    }
+    usort($rows, static function (array $a, array $b): int {
+        return ($b['created'] ?? 0) <=> ($a['created'] ?? 0);
+    });
+    return array('ok' => true, 'data' => $rows, 'error' => '');
+}
+
+/** Hours offered for a new allowlist entry; 0 = permanent. */
+const CROWDSEC_DA_ALLOW_HOURS = array(0, 24, 168, 720);
+
+/** True for a single IPv4/IPv6 address or a CIDR range. */
+function crowdsec_valid_target(string $value): bool
+{
+    $parts = explode('/', $value);
+    if (count($parts) > 2 || filter_var($parts[0], FILTER_VALIDATE_IP) === false) {
+        return false;
+    }
+    if (count($parts) === 1) {
+        return true;
+    }
+    $max = strpos($parts[0], ':') === false ? 32 : 128;
+    return ctype_digit($parts[1]) && (int) $parts[1] <= $max && strlen($parts[1]) <= 3;
+}
+
+/**
+ * CSRF token for the allowlist forms: an HMAC of the DirectAdmin user with
+ * a server secret only root (via the helper) can read. '' when unavailable,
+ * which makes every change request fail.
+ */
+function crowdsec_csrf_token(): string
+{
+    list($rc, $out) = crowdsec_run('secret');
+    $secret = trim($out);
+    if ($rc !== 0 || strlen($secret) < 32) {
+        return '';
+    }
+    return hash_hmac('sha256', 'crowdsec_da|' . (string) getenv('USERNAME'), $secret);
+}
+
+/**
+ * Handles an allowlist form. Returns null when the request asks for no
+ * change, otherwise array('ok' => bool, 'text' => lang key, 'detail' => string).
+ */
+function crowdsec_handle_action(array $request, string $token): ?array
+{
+    $action = (string) ($request['action'] ?? '');
+    if ($action !== 'allow_add' && $action !== 'allow_remove') {
+        return null;
+    }
+    if ($token === '' || !hash_equals($token, (string) ($request['token'] ?? ''))) {
+        return array('ok' => false, 'text' => 'err_token', 'detail' => '');
+    }
+    $target = trim((string) ($request['target'] ?? ''));
+    if (!crowdsec_valid_target($target)) {
+        return array('ok' => false, 'text' => 'err_target', 'detail' => $target);
+    }
+    if ($action === 'allow_remove') {
+        $list = (string) ($request['list'] ?? '');
+        if (!preg_match('/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$/', $list)) {
+            return array('ok' => false, 'text' => 'err_list', 'detail' => $list);
+        }
+        list($rc, $out, $err) = crowdsec_run('allow-remove', $list, $target);
+        return array('ok' => $rc === 0, 'text' => $rc === 0 ? 'ok_removed' : 'err_cscli', 'detail' => $rc === 0 ? $target : trim($err . "\n" . $out));
+    }
+    $hours = (string) ($request['hours'] ?? '');
+    if (!in_array((int) $hours, CROWDSEC_DA_ALLOW_HOURS, true) || !ctype_digit($hours)) {
+        return array('ok' => false, 'text' => 'err_hours', 'detail' => $hours);
+    }
+    // Control characters out, at most 100 characters, no leading dash (cscli would read a flag).
+    $comment = ltrim(trim(preg_replace('/[\x00-\x1F\x7F]+/', ' ', (string) ($request['comment'] ?? ''))), '-');
+    if (function_exists('mb_substr')) {
+        $comment = mb_substr($comment, 0, 100, 'UTF-8');
+    } elseif (strlen($comment) > 100) {
+        $comment = substr($comment, 0, 100);
+    }
+    list($rc, $out, $err) = crowdsec_run('allow-add', $target, (string) (int) $hours, trim($comment));
+    return array('ok' => $rc === 0, 'text' => $rc === 0 ? 'ok_added' : 'err_cscli', 'detail' => $rc === 0 ? $target : trim($err . "\n" . $out));
+}
+
 /** Collects everything the page shows. */
 function crowdsec_status(): array
 {
@@ -256,11 +437,16 @@ function crowdsec_status(): array
 
     // An agent's own database is stale once it reports to a remote LAPI,
     // so machines/bouncers are only meaningful where the LAPI runs.
+    // Allowlists live in the LAPI database as well.
     if ($status['is_lapi']) {
         $status['machines'] = crowdsec_json('machines');
         $status['bouncers'] = crowdsec_json('bouncers');
+        $status['allowlist'] = crowdsec_allowlist_rows();
     }
     $status['decisions'] = crowdsec_json('decisions');
     $status['alerts'] = crowdsec_json('alerts');
+    $status['hub'] = crowdsec_json('hub');
+    list(, $simulation_yaml) = crowdsec_run('simulation');
+    $status['simulation'] = crowdsec_simulation((string) $simulation_yaml);
     return $status;
 }

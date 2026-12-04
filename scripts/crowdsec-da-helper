@@ -1,7 +1,9 @@
 #!/bin/sh
 # crowdsec-da-helper -- the only program the crowdsec_da DirectAdmin plugin
 # may run as root (through sudo, see scripts/install.sh). It runs a fixed
-# set of read-only cscli/systemctl queries and takes no free-form input.
+# set of cscli/systemctl commands and validates every argument itself
+# before cscli is touched. The only changes it can make are to CrowdSec
+# allowlists (and removing bans for an IP that is being allowlisted).
 #
 # install.sh copies this file to /usr/local/sbin/crowdsec-da-helper (root
 # owned), because files inside the plugin directory belong to diradmin.
@@ -10,9 +12,20 @@ set -u
 PATH=/usr/sbin:/usr/bin:/sbin:/bin:/usr/local/sbin:/usr/local/bin
 export PATH
 CONF_DIR=/etc/crowdsec
+SECRET_FILE=/etc/crowdsec-da/secret
+# The allowlist that entries added from DirectAdmin go into.
+OWN_LIST=directadmin
 
 usage() {
-    echo "usage: crowdsec-da-helper services|info|machines|bouncers|decisions|alerts" >&2
+    echo "usage: crowdsec-da-helper services|info|machines|bouncers|decisions|alerts|hub|simulation|allowlists|secret" >&2
+    echo "       crowdsec-da-helper allowlist <name>" >&2
+    echo "       crowdsec-da-helper allow-add <ip|cidr> <hours, 0 = permanent> <comment>" >&2
+    echo "       crowdsec-da-helper allow-remove <allowlist> <ip|cidr>" >&2
+    exit 2
+}
+
+die() {
+    echo "crowdsec-da-helper: $*" >&2
     exit 2
 }
 
@@ -21,6 +34,20 @@ need_cscli() {
         echo "crowdsec-da-helper: cscli not found" >&2
         exit 127
     }
+}
+
+check_target() {
+    case $1 in
+        '' | *[!0-9A-Fa-f.:/]*) die "invalid IP or range: $1" ;;
+    esac
+    [ ${#1} -le 49 ] || die "invalid IP or range: $1"
+}
+
+check_list_name() {
+    case $1 in
+        '' | -* | *[!A-Za-z0-9_.-]*) die "invalid allowlist name: $1" ;;
+    esac
+    [ ${#1} -le 64 ] || die "invalid allowlist name: $1"
 }
 
 # Prints "agent" when this host's own LAPI is switched off
@@ -41,16 +68,20 @@ lapi_mode() {
     ' $files 2>/dev/null || echo lapi
 }
 
-[ $# -eq 1 ] || usage
+[ $# -ge 1 ] || usage
+command=$1
+shift
 
-case $1 in
+case $command in
 services)
+    [ $# -eq 0 ] || usage
     for unit in crowdsec crowdsec-firewall-bouncer; do
         state=$(systemctl is-active "$unit" 2>/dev/null) || true
         printf '%s %s\n' "$unit" "${state:-unknown}"
     done
     ;;
 info)
+    [ $# -eq 0 ] || usage
     need_cscli
     printf 'mode=%s\n' "$(lapi_mode)"
     # Only the url line: the file also holds the machine's password.
@@ -59,21 +90,81 @@ info)
     version=$(cscli version 2>&1 | sed -n 's/^version:[[:space:]]*//p' | head -n 1)
     printf 'version=%s\n' "$version"
     ;;
-machines)
+machines | bouncers | decisions)
+    [ $# -eq 0 ] || usage
     need_cscli
-    exec cscli machines list -o json
-    ;;
-bouncers)
-    need_cscli
-    exec cscli bouncers list -o json
-    ;;
-decisions)
-    need_cscli
-    exec cscli decisions list -o json
+    exec cscli "$command" list -o json
     ;;
 alerts)
+    [ $# -eq 0 ] || usage
     need_cscli
     exec cscli alerts list -o json --limit 50
+    ;;
+hub)
+    [ $# -eq 0 ] || usage
+    need_cscli
+    exec cscli hub list -o json
+    ;;
+simulation)
+    [ $# -eq 0 ] || usage
+    cat "$CONF_DIR/simulation.yaml" 2>/dev/null || true
+    ;;
+allowlists)
+    [ $# -eq 0 ] || usage
+    need_cscli
+    exec cscli allowlists list -o json
+    ;;
+allowlist)
+    [ $# -eq 1 ] || usage
+    check_list_name "$1"
+    need_cscli
+    exec cscli allowlists inspect "$1" -o json
+    ;;
+secret)
+    # Key for the page's CSRF tokens; readable only by root and the
+    # DirectAdmin users that may run this helper anyway.
+    [ $# -eq 0 ] || usage
+    if [ ! -s "$SECRET_FILE" ]; then
+        (umask 077 && mkdir -p "${SECRET_FILE%/*}" &&
+            od -An -N32 -tx1 /dev/urandom | tr -d ' \n' > "$SECRET_FILE") || die "cannot write $SECRET_FILE"
+    fi
+    cat "$SECRET_FILE"
+    ;;
+allow-add)
+    [ $# -eq 3 ] || usage
+    target=$1
+    hours=$2
+    comment=$3
+    check_target "$target"
+    case $hours in
+        0 | [1-9] | [1-9][0-9] | [1-9][0-9][0-9] | [1-9][0-9][0-9][0-9]) ;;
+        *) die "invalid hours: $hours" ;;
+    esac
+    case $comment in
+        -* | *[[:cntrl:]]*) die "invalid comment" ;;
+    esac
+    [ ${#comment} -le 200 ] || die "comment too long"
+    [ "$(lapi_mode)" = lapi ] || die "allowlists are managed on the LAPI server"
+    need_cscli
+    cscli allowlists inspect "$OWN_LIST" >/dev/null 2>&1 ||
+        cscli allowlists create "$OWN_LIST" -d "Managed from DirectAdmin (crowdsec_da)" || exit 1
+    set -- allowlists add "$OWN_LIST" "$target"
+    [ -n "$comment" ] && set -- "$@" -d "$comment${SUDO_USER:+ (by $SUDO_USER)}"
+    [ "$hours" != 0 ] && set -- "$@" -e "${hours}h"
+    cscli "$@" || exit 1
+    # An allowlisted address should not stay banned.
+    case $target in
+        */*) cscli decisions delete --range "$target" --contained ;;
+        *) cscli decisions delete --ip "$target" ;;
+    esac
+    exit 0
+    ;;
+allow-remove)
+    [ $# -eq 2 ] || usage
+    check_list_name "$1"
+    check_target "$2"
+    need_cscli
+    exec cscli allowlists remove "$1" "$2"
     ;;
 *)
     usage

@@ -14,6 +14,26 @@ sh "$HELPER" machines extra >/dev/null 2>&1; check "extra arguments are rejected
 sh "$HELPER" "decisions delete --all" >/dev/null 2>&1; check "unknown subcommand is rejected" 2 $?
 sh "$HELPER" ban 1.2.3.4 4h >/dev/null 2>&1; check "write commands do not exist" 2 $?
 
+# allow-add / allow-remove: bad input stops with 2 before cscli is looked up;
+# good input gets as far as cscli, which is missing here (127).
+nl='
+'
+run() { sh "$HELPER" "$@" >/dev/null 2>&1; echo $?; }
+check "allow-add rejects a non-IP" 2 "$(run allow-add "1.2.3.4;id" 0 x)"
+check "allow-add rejects a flag as target" 2 "$(run allow-add --all 0 x)"
+check "allow-add rejects odd hours" 2 "$(run allow-add 1.2.3.4 024 x)"
+check "allow-add rejects 10000 hours" 2 "$(run allow-add 1.2.3.4 10000 x)"
+check "allow-add rejects a comment that looks like a flag" 2 "$(run allow-add 1.2.3.4 0 --force)"
+check "allow-add rejects control characters" 2 "$(run allow-add 1.2.3.4 0 "a${nl}b")"
+check "allow-add rejects missing arguments" 2 "$(run allow-add 1.2.3.4 0)"
+check "allow-add accepts good input" 127 "$(run allow-add 192.0.2.0/24 168 "office net")"
+check "allow-add accepts an empty comment" 127 "$(run allow-add 2001:db8::1 0 "")"
+check "allow-remove rejects a flag as list" 2 "$(run allow-remove --all 1.2.3.4)"
+check "allow-remove rejects a bad target" 2 "$(run allow-remove directadmin "x y")"
+check "allow-remove accepts good input" 127 "$(run allow-remove directadmin 1.2.3.4)"
+check "allowlist rejects a bad name" 2 "$(run allowlist "a b")"
+check "read commands take no arguments" 2 "$(run hub extra)"
+
 # Pull lapi_mode() out of the helper and run it against sample configs.
 eval "$(sed -n '/^lapi_mode()/,/^}/p' "$HELPER")"
 CONF_DIR=$(mktemp -d)

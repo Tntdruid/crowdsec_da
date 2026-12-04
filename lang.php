@@ -1,135 +1,58 @@
 <?php
-// Plugin strings. Keep every character inside Latin-1: DirectAdmin
-// Evolution renders a blank page for some characters outside it.
-function crowdsec_language(): array
+/**
+ * Translations live in lang/<code>.php. To add a language, copy lang/en.php,
+ * name it after the two-letter code DirectAdmin uses and translate the values.
+ */
+
+/**
+ * Reduces a raw locale string ("de", "da_DK.UTF-8", "de:en", "danish") to a
+ * two-letter code. Returns '' if there is nothing usable in it.
+ */
+function crowdsec_language_code(string $raw): string
 {
-    $language = '';
-    foreach (array($_SESSION['language'] ?? '', $_COOKIE['language'] ?? '', getenv('LANGUAGE') ?: '', $_SERVER['LANGUAGE'] ?? '', $_SERVER['LANG'] ?? '', $_SERVER['HTTP_ACCEPT_LANGUAGE'] ?? '') as $candidate) {
-        if ($candidate !== '') {
-            $language = strtolower((string) $candidate);
-            break;
+    $raw     = strtolower(trim(explode(':', $raw)[0]));
+    $aliases = array('danish' => 'da', 'german' => 'de', 'english' => 'en');
+    if (isset($aliases[$raw])) {
+        return $aliases[$raw];
+    }
+
+    return preg_match('/^([a-z]{2})($|[-_.;@])/', $raw, $match) ? $match[1] : '';
+}
+
+/**
+ * Picks the language of the current request. The DirectAdmin panel language
+ * decides; the browser is only asked if the panel sends none. English is used
+ * whenever there is no translation for it.
+ */
+function crowdsec_language_pick(): string
+{
+    $panel = array($_SESSION['language'] ?? '', $_COOKIE['language'] ?? '', getenv('LANGUAGE'), $_SERVER['LANGUAGE'] ?? '');
+    foreach ($panel as $raw) {
+        $code = crowdsec_language_code((string)$raw);
+        if ($code !== '') {
+            return is_file(__DIR__ . "/lang/$code.php") ? $code : 'en';
         }
     }
 
-    if (strpos($language, 'da') === 0 || strpos($language, 'danish') === 0) {
-        return array(
-            'title' => 'CrowdSec status',
-            'intro_lapi' => 'Denne server kører Local API (LAPI). Bans herfra gælder for alle maskiner og bouncere nedenfor.',
-            'intro_agent' => 'Denne server er en agent og sender til en central LAPI:',
-            'refresh' => 'Opdatér',
-            'services' => 'Tjenester',
-            'state_active' => 'Kører',
-            'state_inactive' => 'Stoppet',
-            'state_failed' => 'Fejlet',
-            'state_unknown' => 'Ukendt',
-            'version' => 'Version',
-            'summary_bans' => 'Aktive bans',
-            'summary_alerts' => 'Alerts (seneste 50)',
-            'summary_machines' => 'Maskiner',
-            'summary_bouncers' => 'Bouncere',
-            'machines' => 'Maskiner (agenter)',
-            'bouncers' => 'Bouncere',
-            'decisions' => 'Aktive bans',
-            'alerts' => 'Seneste alerts',
-            'col_name' => 'Navn',
-            'col_ip' => 'IP',
-            'col_status' => 'Status',
-            'col_seen' => 'Sidst set',
-            'col_version' => 'Version',
-            'col_type' => 'Type',
-            'col_value' => 'IP / range',
-            'col_reason' => 'Årsag',
-            'col_origin' => 'Kilde',
-            'col_country' => 'Land',
-            'col_remaining' => 'Tilbage',
-            'col_machine' => 'Maskine',
-            'col_time' => 'Tidspunkt',
-            'col_events' => 'Hændelser',
-            'col_bans' => 'Bans',
-            'validated' => 'Godkendt',
-            'not_validated' => 'Ikke godkendt',
-            'revoked' => 'Tilbagekaldt',
-            'fresh_up' => 'Aktiv',
-            'fresh_warn' => 'Forsinket',
-            'fresh_down' => 'Inaktiv',
-            'simulated' => 'simulation',
-            'none_machines' => 'Ingen maskiner registreret.',
-            'none_bouncers' => 'Ingen bouncere registreret.',
-            'none_decisions' => 'Ingen aktive bans lige nu.',
-            'none_alerts' => 'Ingen alerts.',
-            'filter' => 'Filtrér...',
-            'note_decisions' => 'Viser lokale bans (fra dine servere og manuelle). Community-blocklisten er ikke med.',
-            'error_load' => 'Kunne ikke hente data:',
-            'setup_title' => 'Pluginnet kan ikke køre cscli',
-            'setup_text' => 'Kør installationsscriptet som root på serveren:',
-            'expired' => 'udløbet',
-            'never' => 'aldrig',
-            'ago' => '%s siden',
-            'unit_d' => 'd',
-            'unit_h' => 't',
-            'unit_m' => 'm',
-            'unit_s' => 's',
-            'updated' => 'Hentet',
-        );
+    $browser = (string)($_SERVER['HTTP_ACCEPT_LANGUAGE'] ?? getenv('HTTP_ACCEPT_LANGUAGE'));
+    foreach (explode(',', $browser) as $part) {
+        $code = crowdsec_language_code($part);
+        if ($code !== '' && is_file(__DIR__ . "/lang/$code.php")) {
+            return $code;
+        }
     }
 
-    return array(
-        'title' => 'CrowdSec status',
-        'intro_lapi' => 'This server runs the Local API (LAPI). Bans made here apply to every machine and bouncer below.',
-        'intro_agent' => 'This server is an agent and reports to a central LAPI:',
-        'refresh' => 'Refresh',
-        'services' => 'Services',
-        'state_active' => 'Running',
-        'state_inactive' => 'Stopped',
-        'state_failed' => 'Failed',
-        'state_unknown' => 'Unknown',
-        'version' => 'Version',
-        'summary_bans' => 'Active bans',
-        'summary_alerts' => 'Alerts (latest 50)',
-        'summary_machines' => 'Machines',
-        'summary_bouncers' => 'Bouncers',
-        'machines' => 'Machines (agents)',
-        'bouncers' => 'Bouncers',
-        'decisions' => 'Active bans',
-        'alerts' => 'Latest alerts',
-        'col_name' => 'Name',
-        'col_ip' => 'IP',
-        'col_status' => 'Status',
-        'col_seen' => 'Last seen',
-        'col_version' => 'Version',
-        'col_type' => 'Type',
-        'col_value' => 'IP / range',
-        'col_reason' => 'Reason',
-        'col_origin' => 'Origin',
-        'col_country' => 'Country',
-        'col_remaining' => 'Remaining',
-        'col_machine' => 'Machine',
-        'col_time' => 'Time',
-        'col_events' => 'Events',
-        'col_bans' => 'Bans',
-        'validated' => 'Validated',
-        'not_validated' => 'Not validated',
-        'revoked' => 'Revoked',
-        'fresh_up' => 'Active',
-        'fresh_warn' => 'Delayed',
-        'fresh_down' => 'Inactive',
-        'simulated' => 'simulation',
-        'none_machines' => 'No machines registered.',
-        'none_bouncers' => 'No bouncers registered.',
-        'none_decisions' => 'No active bans right now.',
-        'none_alerts' => 'No alerts.',
-        'filter' => 'Filter...',
-        'note_decisions' => 'Shows local bans (from your servers and manual ones). The community blocklist is not included.',
-        'error_load' => 'Could not load data:',
-        'setup_title' => 'The plugin cannot run cscli',
-        'setup_text' => 'Run the install script as root on the server:',
-        'expired' => 'expired',
-        'never' => 'never',
-        'ago' => '%s ago',
-        'unit_d' => 'd',
-        'unit_h' => 'h',
-        'unit_m' => 'm',
-        'unit_s' => 's',
-        'updated' => 'Loaded',
-    );
+    return 'en';
+}
+
+/** Returns all strings; keys missing in a translation fall back to English. */
+function crowdsec_language(): array
+{
+    $strings = require __DIR__ . '/lang/en.php';
+    $code    = crowdsec_language_pick();
+    if ($code !== 'en') {
+        $strings = array_merge($strings, require __DIR__ . "/lang/$code.php");
+    }
+
+    return $strings;
 }

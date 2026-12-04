@@ -27,7 +27,7 @@ done
 
 echo "==> Setting permissions"
 chmod 755 "$PLUGIN_DIR/admin/index.html" "$PLUGIN_DIR/scripts/"*.sh
-chmod 644 "$PLUGIN_DIR/hooks/"*.html "$PLUGIN_DIR/images/"*.svg "$PLUGIN_DIR/lang.php" "$PLUGIN_DIR/lib.php"
+chmod 644 "$PLUGIN_DIR/hooks/"*.html "$PLUGIN_DIR/images/"*.svg "$PLUGIN_DIR/"*.php "$PLUGIN_DIR/lang/"*.php
 
 # The plugin directory belongs to diradmin, so sudo must point at a copy
 # only root can change.
@@ -46,7 +46,7 @@ tmp=$(mktemp)
 trap 'rm -f "$tmp"' EXIT
 {
     echo "# Managed by the crowdsec_da DirectAdmin plugin (scripts/install.sh)."
-    echo "# Lets DirectAdmin run the plugin's read-only CrowdSec queries as root."
+    echo "# Lets DirectAdmin run the plugin's CrowdSec queries and allowlist changes as root."
     echo "Defaults!$HELPER !requiretty"
     for user in $(printf '%s\n' $users | sort -u); do
         if id "$user" >/dev/null 2>&1; then
